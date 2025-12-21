@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 18
+VisualStudioVersion = 18.0.11217.181 d18.0
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PlcDataReceiver", "PlcDataReceiver.csproj", "{041CA6DC-D709-07CC-FE90-5EA4C9C791B3}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{041CA6DC-D709-07CC-FE90-5EA4C9C791B3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{041CA6DC-D709-07CC-FE90-5EA4C9C791B3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{041CA6DC-D709-07CC-FE90-5EA4C9C791B3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{041CA6DC-D709-07CC-FE90-5EA4C9C791B3}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {AB86F9CB-2288-4076-89E7-F3E1BF75982C}
+	EndGlobalSection
+EndGlobal

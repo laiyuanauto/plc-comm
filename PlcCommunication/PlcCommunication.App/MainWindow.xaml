@@ -1,0 +1,437 @@
+<Window x:Class="PlcCommunication.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:PlcCommunication.App"
+        xmlns:vm="clr-namespace:PlcCommunication.App.ViewModels"
+        xmlns:core="clr-namespace:PlcCommunication.Core;assembly=PlcCommunication.Core"
+        xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+        mc:Ignorable="d"
+        Title="PLC Communication Manager" Height="850" Width="1400"
+        TextElement.Foreground="{DynamicResource MaterialDesignBody}"
+        Background="{DynamicResource MaterialDesignPaper}"
+        TextElement.FontWeight="Regular"
+        TextElement.FontSize="13"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="Auto"
+        FontFamily="{materialDesign:MaterialDesignFont}"
+        WindowStartupLocation="CenterScreen"
+        Closing="Window_Closing">
+
+    <Window.DataContext>
+        <vm:MainViewModel/>
+    </Window.DataContext>
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <local:InverseBoolConverter x:Key="InverseBoolConverter"/>
+        <local:EqualsToVisibilityConverter x:Key="EqualsToVisibilityConverter"/>
+    </Window.Resources>
+
+    <materialDesign:DrawerHost IsLeftDrawerOpen="{Binding ElementName=MenuToggleButton, Path=IsChecked}">
+        <materialDesign:DrawerHost.LeftDrawerContent>
+            <DockPanel MinWidth="220">
+                <TextBlock Text="项目管理" FontWeight="Bold" FontSize="18" Padding="16" DockPanel.Dock="Top"/>
+                <materialDesign:Card Margin="8" Padding="12">
+                    <StackPanel>
+                        <TextBox materialDesign:HintAssist.Hint="输入项目名称"
+                                 Text="{Binding NewProjectName, UpdateSourceTrigger=PropertyChanged}"
+                                 Style="{StaticResource MaterialDesignFloatingHintTextBox}"
+                                 Margin="0,0,0,8"/>
+                        <Button Content="新建项目" Command="{Binding AddProjectCommand}"
+                                Style="{StaticResource MaterialDesignRaisedDarkButton}" IsDefault="True"/>
+                    </StackPanel>
+                </materialDesign:Card>
+
+                <ListBox ItemsSource="{Binding Projects}"
+                         SelectedItem="{Binding SelectedProject}"
+                         DisplayMemberPath="ProjectName"
+                         Margin="8,0,8,8"/>
+
+                <StackPanel DockPanel.Dock="Bottom" Margin="8">
+                    <Button Command="{Binding ToggleProjectForwardCommand}" ToolTip="切换该项目的数据转发状态">
+                        <StackPanel Orientation="Horizontal">
+                            <materialDesign:PackIcon Kind="SwapHorizontal" Margin="0,0,8,0"/>
+                            <TextBlock Text="{Binding SelectedProject.ForwardStatusText, FallbackValue=启用转发}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource MaterialDesignRaisedButton}" Margin="0,8,0,0"
+                            Command="{Binding DeleteProjectCommand}"
+                            ToolTip="删除选中的项目">
+                        <StackPanel Orientation="Horizontal">
+                            <materialDesign:PackIcon Kind="Delete" Margin="0,0,8,0"/>
+                            <TextBlock Text="删除项目"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
+        </materialDesign:DrawerHost.LeftDrawerContent>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <materialDesign:ColorZone Mode="PrimaryDark" Padding="16" DockPanel.Dock="Top">
+                <StackPanel Orientation="Horizontal">
+                    <ToggleButton Style="{StaticResource MaterialDesignHamburgerToggleButton}" IsChecked="False"
+                                  x:Name="MenuToggleButton"/>
+                    <TextBlock Text="PLC Communication Manager" FontSize="22" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                </StackPanel>
+            </materialDesign:ColorZone>
+
+            <!-- Main Content -->
+            <Grid Grid.Row="1" Margin="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.2*"/>
+                    <ColumnDefinition Width="2*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- PLC Connection Column -->
+                <DockPanel Grid.Column="0" Margin="8,0,8,0">
+                    <TextBlock Text="PLC连接管理" Style="{StaticResource MaterialDesignHeadline6TextBlock}" DockPanel.Dock="Top" Margin="8"/>
+                    
+                    <materialDesign:Card DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="8">
+                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                             <Button Content="浏览节点" Command="{Binding BrowseOpcUaNodesCommand}"
+                                     ToolTip="浏览 OPC UA 服务器节点并添加变量">
+                                 <Button.Style>
+                                     <Style TargetType="Button" BasedOn="{StaticResource MaterialDesignRaisedDarkButton}">
+                                         <Setter Property="Visibility" Value="Collapsed"/>
+                                         <Style.Triggers>
+                                             <DataTrigger Binding="{Binding SelectedPlc.Protocol}" Value="OpcUa">
+                                                 <Setter Property="Visibility" Value="Visible"/>
+                                             </DataTrigger>
+                                         </Style.Triggers>
+                                     </Style>
+                                 </Button.Style>
+                             </Button>
+                             <Button Command="{Binding TogglePlcEnableCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="8,0,0,0"
+                                     ToolTip="启用后将自动连接并在断线时重连">
+                                  <TextBlock Text="{Binding SelectedPlc.EnableButtonText, FallbackValue=启用}"/>
+                             </Button>
+                             <Button Command="{Binding DeletePlcCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="8,0,0,0">
+                                 <TextBlock Text="删除"/>
+                             </Button>
+                         </StackPanel>
+                    </materialDesign:Card>
+                    
+                    <DataGrid ItemsSource="{Binding PlcConnections}"
+                              SelectedItem="{Binding SelectedPlc}"
+                              AutoGenerateColumns="False" IsReadOnly="True"
+                              CanUserAddRows="False" Margin="0,8,0,0"
+                              materialDesign:DataGridAssist.CellPadding="13 8 8 8"
+                              materialDesign:DataGridAssist.ColumnHeaderPadding="8">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="站点名" Binding="{Binding StationName}" Width="*"/>
+                            <DataGridTextColumn Header="协议" Binding="{Binding ProtocolDisplay}" Width="Auto"/>
+                            <DataGridTextColumn Header="IP/Endpoint" Binding="{Binding AddressDisplay}" Width="*"/>
+                            <DataGridTemplateColumn Header="状态" Width="Auto">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <materialDesign:PackIcon Kind="CheckCircle" Foreground="Green" VerticalAlignment="Center" Margin="0,0,4,0"
+                                                                     Visibility="{Binding IsConnected, Converter={StaticResource BoolToVis}}"/>
+                                            <materialDesign:PackIcon Kind="Error" Foreground="Red" VerticalAlignment="Center" Margin="0,0,4,0">
+                                                <materialDesign:PackIcon.Style>
+                                                    <Style TargetType="materialDesign:PackIcon" BasedOn="{StaticResource {x:Type materialDesign:PackIcon}}">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding IsConnected}" Value="False"/>
+                                                                    <Condition Binding="{Binding IsEnabled}" Value="True"/>
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </materialDesign:PackIcon.Style>
+                                            </materialDesign:PackIcon>
+                                            <TextBlock Text="{Binding ConnectionStatus}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                </DockPanel>
+
+                <!-- Variables and PLC Add Column -->
+                <Grid Grid.Column="1" Margin="8,0,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Add/Edit PLC -->
+                     <materialDesign:Card Margin="0,0,0,8">
+                        <Expander Header="添加PLC站点">
+                            <Grid Margin="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                
+                                <TextBox Grid.Row="0" Grid.Column="0" Text="{Binding StationName, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="站点名" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,8,8,8"/>
+                                <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding ProtocolTypes}" SelectedItem="{Binding Protocol}" materialDesign:HintAssist.Hint="协议类型" Style="{StaticResource MaterialDesignFloatingHintComboBox}" Margin="8,8,0,8"/>
+
+                                <!-- S7 -->
+                                <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="4" Orientation="Horizontal" Visibility="{Binding Protocol, Converter={StaticResource EqualsToVisibilityConverter}, ConverterParameter=S7}">
+                                    <TextBox Text="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="IP地址" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,8,8,8" Width="150"/>
+                                    <TextBox Text="{Binding Port}" materialDesign:HintAssist.Hint="端口" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8" Width="80"/>
+                                    <TextBox Text="{Binding Rack}" materialDesign:HintAssist.Hint="机架号" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8" Width="80"/>
+                                    <TextBox Text="{Binding Slot}" materialDesign:HintAssist.Hint="槽号" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8" Width="80"/>
+                                    <ComboBox ItemsSource="{Binding CpuTypes}" SelectedItem="{Binding CpuType}" materialDesign:HintAssist.Hint="CPU类型" Style="{StaticResource MaterialDesignFloatingHintComboBox}" Margin="8" Width="120"/>
+                                </StackPanel>
+
+                                <!-- ModbusTcp -->
+                                <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="4" Orientation="Horizontal" Visibility="{Binding Protocol, Converter={StaticResource EqualsToVisibilityConverter}, ConverterParameter=ModbusTcp}">
+                                    <TextBox Text="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="IP地址" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,8,8,8" Width="150"/>
+                                    <TextBox Text="{Binding Port}" materialDesign:HintAssist.Hint="端口" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8" Width="80"/>
+                                    <TextBox Text="{Binding SlaveAddress}" materialDesign:HintAssist.Hint="从站地址" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8" Width="100"/>
+                                </StackPanel>
+
+                                <!-- OPC UA -->
+                                <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="4"
+                                      Visibility="{Binding Protocol, Converter={StaticResource EqualsToVisibilityConverter}, ConverterParameter=OpcUa}">
+                                    <TextBox Text="{Binding EndpointUrl, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="端点URL (e.g., opc.tcp://localhost:4840)" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,8,0,8"/>
+                                </Grid>
+                                
+                                <Grid Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="4" 
+                                      Visibility="{Binding Protocol, Converter={StaticResource EqualsToVisibilityConverter}, ConverterParameter=OpcUa}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox Grid.Column="0" ItemsSource="{Binding SecurityPolicies}" SelectedItem="{Binding SecurityPolicy}" materialDesign:HintAssist.Hint="安全策略" Style="{StaticResource MaterialDesignFloatingHintComboBox}" Margin="0,8,8,8"/>
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding SecurityModes}" SelectedItem="{Binding SecurityMode}" materialDesign:HintAssist.Hint="安全模式" Style="{StaticResource MaterialDesignFloatingHintComboBox}" Margin="8"/>
+                                    <ComboBox Grid.Column="2" ItemsSource="{Binding AuthTypes}" SelectedItem="{Binding AuthType}" materialDesign:HintAssist.Hint="认证方式" Style="{StaticResource MaterialDesignFloatingHintComboBox}" Margin="8,8,0,8"/>
+                                </Grid>
+                                
+                                <Grid Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="4">
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding Protocol}" Value="OpcUa"/>
+                                                        <Condition Binding="{Binding AuthType}" Value="UserNamePassword"/>
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </MultiDataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding OpcUserName, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="用户名" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,8,8,8"/>
+                                    <PasswordBox Grid.Column="1" x:Name="OpcPasswordBox"
+                                               local:PasswordBoxHelper.BindPassword="True"
+                                               local:PasswordBoxHelper.BoundPassword="{Binding OpcPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                               materialDesign:HintAssist.Hint="密码"
+                                               Style="{StaticResource MaterialDesignFloatingHintPasswordBox}"
+                                               Margin="8,8,0,8"/>
+                                </Grid>
+
+                                <Button Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="4"
+                                        Content="添加站点" Command="{Binding AddPlcCommand}"
+                                        Style="{StaticResource MaterialDesignRaisedDarkButton}" HorizontalAlignment="Right" Margin="0,8,0,0"/>
+                            </Grid>
+                        </Expander>
+                    </materialDesign:Card>
+                    
+                    <!-- Variables -->
+                    <materialDesign:Card Grid.Row="1">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Text="变量管理" Style="{StaticResource MaterialDesignHeadline6TextBlock}" Margin="16"/>
+
+                            <!-- 变量输入区域 -->
+                            <Border Grid.Row="1" BorderBrush="{DynamicResource MaterialDesignDivider}" BorderThickness="0,0,0,1" Margin="16,0,16,8" Padding="0,0,0,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding VariableName, UpdateSourceTrigger=PropertyChanged}"
+                                             materialDesign:HintAssist.Hint="变量名" Style="{StaticResource MaterialDesignFloatingHintTextBox}"
+                                             Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Text="{Binding VariableAddress, UpdateSourceTrigger=PropertyChanged}"
+                                             materialDesign:HintAssist.Hint="地址" Style="{StaticResource MaterialDesignFloatingHintTextBox}"
+                                             Margin="8,0" VerticalAlignment="Center"/>
+                                    <ComboBox Grid.Column="2" ItemsSource="{Binding DataTypes}" SelectedItem="{Binding VariableType}"
+                                              materialDesign:HintAssist.Hint="数据类型" Style="{StaticResource MaterialDesignFloatingHintComboBox}"
+                                              Margin="8,0" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="3" Text="{Binding VariableRemark, UpdateSourceTrigger=PropertyChanged}"
+                                             materialDesign:HintAssist.Hint="备注" Style="{StaticResource MaterialDesignFloatingHintTextBox}"
+                                             Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- 变量列表 DataGrid（已启用虚拟化优化，支持大量变量） -->
+                            <DataGrid Grid.Row="2" ItemsSource="{Binding Variables}" SelectedItem="{Binding SelectedVariable}"
+                                      AutoGenerateColumns="False" CanUserAddRows="False" Margin="8,0"
+                                      materialDesign:DataGridAssist.CellPadding="13 8 8 8"
+                                      materialDesign:DataGridAssist.ColumnHeaderPadding="8"
+                                      VirtualizingPanel.IsVirtualizing="True"
+                                      VirtualizingPanel.VirtualizationMode="Recycling"
+                                      EnableRowVirtualization="True"
+                                      EnableColumnVirtualization="True"
+                                      ScrollViewer.IsDeferredScrollingEnabled="True">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="变量名" Binding="{Binding VariableName}" Width="*" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="地址" Binding="{Binding VariableAddress}" Width="Auto" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="类型" Binding="{Binding VariableType}" Width="Auto" IsReadOnly="True"/>
+                                    <DataGridTemplateColumn Header="当前值" Width="*">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Padding="2">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Text" Value="{Binding CurrentValue}"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasError}" Value="True">
+                                                                    <Setter Property="Text" Value="{Binding LastError}"/>
+                                                                    <Setter Property="Foreground" Value="Red"/>
+                                                                    <Setter Property="ToolTip" Value="{Binding LastError}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                        <DataGridTemplateColumn.CellEditingTemplate>
+                                            <DataTemplate>
+                                                <TextBox Text="{Binding CurrentValue, UpdateSourceTrigger=PropertyChanged}"
+                                                         Padding="2" BorderThickness="0"
+                                                         VerticalContentAlignment="Center"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellEditingTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="备注" Binding="{Binding Remark}" Width="*" IsReadOnly="True"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                             <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="16">
+                                <Button Command="{Binding ImportVariablesCommand}" Style="{StaticResource MaterialDesignRaisedButton}" ToolTip="从Excel导入变量" Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="FileImport" Margin="0,0,8,0" /><TextBlock Text="导入"/></StackPanel>
+                                </Button>
+                                <Button Command="{Binding ExportVariablesCommand}" Style="{StaticResource MaterialDesignRaisedButton}" ToolTip="导出变量到Excel" Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="FileExport" Margin="0,0,8,0" /><TextBlock Text="导出"/></StackPanel>
+                                </Button>
+                                <Button Command="{Binding ReadAllVariablesCommand}" Style="{StaticResource MaterialDesignRaisedButton}" ToolTip="读取所有变量的当前值" Margin="0,0,8,0">
+                                     <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Refresh" Margin="0,0,8,0" /><TextBlock Text="读取全部"/></StackPanel>
+                                </Button>
+                                <Button Command="{Binding WriteVariableCommand}" Style="{StaticResource MaterialDesignRaisedButton}" ToolTip="写入选中变量的值" Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Pencil" Margin="0,0,8,0" /><TextBlock Text="写入"/></StackPanel>
+                                </Button>
+                                <Button Command="{Binding WriteAllVariablesCommand}" Style="{StaticResource MaterialDesignRaisedButton}" ToolTip="写入所有非空值变量" Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="PencilBox" Margin="0,0,8,0" /><TextBlock Text="全部写入"/></StackPanel>
+                                </Button>
+                                <Button Command="{Binding DeleteVariableCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Delete" Margin="0,0,8,0" /><TextBlock Text="删除"/></StackPanel>
+                                </Button>
+                                <Button Command="{Binding AddVariableCommand}" Style="{StaticResource MaterialDesignRaisedButton}">
+                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Plus" Margin="0,0,8,0" /><TextBlock Text="添加变量"/></StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </materialDesign:Card>
+                </Grid>
+            </Grid>
+
+            <!-- Footer / Status Bar -->
+            <materialDesign:ColorZone Grid.Row="2" Mode="PrimaryLight" Padding="12,8">
+                 <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <materialDesign:PackIcon Kind="Information" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center"/>
+                    </StackPanel>
+
+                    <TextBlock Grid.Column="1" Text="宜兴市来远自动化有限公司" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="15" FontWeight="Bold"/>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                        <!-- TCP 转发服务 -->
+                        <TextBlock Text="TCP转发:" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                        <materialDesign:PackIcon Kind="LanConnect" VerticalAlignment="Center" Margin="4,0,0,0"
+                                                 Visibility="{Binding IsForwardServiceRunning, Converter={StaticResource BoolToVis}}"/>
+                        <materialDesign:PackIcon Kind="LanDisconnect" VerticalAlignment="Center" Margin="4,0,0,0"
+                                                 Visibility="{Binding IsForwardServiceRunning, Converter={StaticResource InverseBoolConverter}}"/>
+                        <TextBlock VerticalAlignment="Center" Margin="4,0,0,0">
+                            <Run Text="{Binding ForwardPort}"/>
+                        </TextBlock>
+                        <TextBlock VerticalAlignment="Center" Margin="4,0,0,0" Text="{Binding ForwardClientCount, StringFormat='({0})'}" />
+
+                        <Button Command="{Binding StartForwardServiceCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="8,0,0,0" Padding="8,4"
+                                IsEnabled="{Binding IsForwardServiceRunning, Converter={StaticResource InverseBoolConverter}}">
+                            <materialDesign:PackIcon Kind="Play"/>
+                        </Button>
+                        <Button Command="{Binding StopForwardServiceCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="4,0,0,0" Padding="8,4"
+                                IsEnabled="{Binding IsForwardServiceRunning}">
+                            <materialDesign:PackIcon Kind="Stop"/>
+                        </Button>
+
+                        <!-- WebSocket 转发服务 -->
+                        <TextBlock Text="WebSocket:" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                        <materialDesign:PackIcon Kind="Web" VerticalAlignment="Center" Margin="4,0,0,0"
+                                                 Foreground="{Binding IsWsForwardServiceRunning, Converter={StaticResource BoolToVis}, ConverterParameter=Green}"/>
+                        <TextBlock VerticalAlignment="Center" Margin="4,0,0,0">
+                            <Run Text="{Binding WsForwardPort}"/>
+                        </TextBlock>
+                        <TextBlock VerticalAlignment="Center" Margin="4,0,0,0" Text="{Binding WsForwardClientCount, StringFormat='({0})'}" />
+
+                        <Button Command="{Binding StartWsForwardServiceCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="8,0,0,0" Padding="8,4"
+                                IsEnabled="{Binding IsWsForwardServiceRunning, Converter={StaticResource InverseBoolConverter}}"
+                                ToolTip="启动 WebSocket 服务（供前端网站使用）">
+                            <materialDesign:PackIcon Kind="Play"/>
+                        </Button>
+                        <Button Command="{Binding StopWsForwardServiceCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="4,0,0,0" Padding="8,4"
+                                IsEnabled="{Binding IsWsForwardServiceRunning}">
+                            <materialDesign:PackIcon Kind="Stop"/>
+                        </Button>
+
+                        <!-- 间隔设置 -->
+                        <TextBlock VerticalAlignment="Center" Margin="16,0,0,0">
+                            <Run Text="间隔:"/><Run Text="{Binding ForwardInterval}" FontWeight="Bold"/><Run Text="ms"/>
+                        </TextBlock>
+                    </StackPanel>
+                </Grid>
+            </materialDesign:ColorZone>
+        </Grid>
+    </materialDesign:DrawerHost>
+</Window>
