@@ -185,6 +185,7 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 
                                 <TextBox Grid.Row="0" Grid.Column="0" Text="{Binding StationName, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="站点名" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,8,8,8"/>
@@ -252,7 +253,26 @@
                                                Margin="8,8,0,8"/>
                                 </Grid>
 
-                                <Button Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="4"
+                                <!-- OPC UA 订阅配置 -->
+                                <Grid Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="4"
+                                      Visibility="{Binding Protocol, Converter={StaticResource EqualsToVisibilityConverter}, ConverterParameter=OpcUa}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox Grid.Column="0" ItemsSource="{Binding CollectionModes}" SelectedItem="{Binding OpcUaCollectionMode}"
+                                              materialDesign:HintAssist.Hint="采集模式" Style="{StaticResource MaterialDesignFloatingHintComboBox}" Margin="0,8,8,8"/>
+                                    <TextBox Grid.Column="1" Text="{Binding SubscriptionPublishingInterval}"
+                                             materialDesign:HintAssist.Hint="发布间隔(ms)" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8"/>
+                                    <TextBox Grid.Column="2" Text="{Binding SubscriptionSamplingInterval}"
+                                             materialDesign:HintAssist.Hint="采样间隔(ms)" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8"/>
+                                    <TextBox Grid.Column="3" Text="{Binding SubscriptionDeadbandValue}"
+                                             materialDesign:HintAssist.Hint="死区值" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8,8,0,8"/>
+                                </Grid>
+
+                                <Button Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="4"
                                         Content="添加站点" Command="{Binding AddPlcCommand}"
                                         Style="{StaticResource MaterialDesignRaisedDarkButton}" HorizontalAlignment="Right" Margin="0,8,0,0"/>
                             </Grid>

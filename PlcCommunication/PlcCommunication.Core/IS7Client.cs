@@ -392,6 +392,73 @@ namespace PlcCommunication.Core
     }
 
     /// <summary>
+    /// OPC UA 采集模式
+    /// </summary>
+    public enum OpcUaCollectionMode
+    {
+        /// <summary>
+        /// 轮询模式（与 S7/Modbus 一致，定时批量读取）
+        /// </summary>
+        Polling,
+
+        /// <summary>
+        /// 订阅模式（服务器推送数据变化）
+        /// </summary>
+        Subscription
+    }
+
+    /// <summary>
+    /// OPC UA 订阅配置
+    /// </summary>
+    public class OpcUaSubscriptionConfig
+    {
+        /// <summary>
+        /// 发布间隔（毫秒），服务器向客户端推送数据的频率
+        /// 默认: 1000ms
+        /// </summary>
+        public int PublishingInterval { get; set; } = 1000;
+
+        /// <summary>
+        /// 采样间隔（毫秒），服务器采集数据的频率
+        /// 0 表示使用服务器最快采样率
+        /// -1 表示使用 PublishingInterval
+        /// 默认: -1
+        /// </summary>
+        public int SamplingInterval { get; set; } = -1;
+
+        /// <summary>
+        /// 队列大小，每个监控项缓存的数据变化条数
+        /// 默认: 1 (只保留最新值)
+        /// </summary>
+        public uint QueueSize { get; set; } = 1;
+
+        /// <summary>
+        /// 是否丢弃旧数据（当队列满时）
+        /// 默认: true
+        /// </summary>
+        public bool DiscardOldest { get; set; } = true;
+
+        /// <summary>
+        /// 绝对死区值（模拟量变化阈值）
+        /// 0 表示禁用死区过滤
+        /// 默认: 0
+        /// </summary>
+        public double DeadbandValue { get; set; } = 0;
+
+        /// <summary>
+        /// 保活计数（多少个发布周期未收到数据后认为订阅失效）
+        /// 默认: 10
+        /// </summary>
+        public uint KeepAliveCount { get; set; } = 10;
+
+        /// <summary>
+        /// 最大监控项数量（每个订阅）
+        /// 默认: 10000
+        /// </summary>
+        public int MaxMonitoredItemsPerSubscription { get; set; } = 10000;
+    }
+
+    /// <summary>
     /// OPC UA 连接配置
     /// </summary>
     public class OpcUaConnectionConfig
@@ -450,6 +517,16 @@ namespace PlcCommunication.Core
         /// 应用程序名称
         /// </summary>
         public string ApplicationName { get; set; } = "PlcCommunication.OpcUaClient";
+
+        /// <summary>
+        /// 采集模式（轮询或订阅）
+        /// </summary>
+        public OpcUaCollectionMode CollectionMode { get; set; } = OpcUaCollectionMode.Polling;
+
+        /// <summary>
+        /// 订阅配置（当 CollectionMode 为 Subscription 时使用）
+        /// </summary>
+        public OpcUaSubscriptionConfig? SubscriptionConfig { get; set; }
     }
 
     #endregion

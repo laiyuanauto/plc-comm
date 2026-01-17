@@ -8,6 +8,7 @@ using Microsoft.Win32;
 using OfficeOpenXml;
 using PlcCommunication.Core;
 using PlcCommunication.Models;
+using PlcCommunication.App.Services;
 
 namespace PlcCommunication.App.ViewModels
 {
@@ -19,6 +20,7 @@ namespace PlcCommunication.App.ViewModels
         private readonly Dictionary<string, Thread> _plcThreads = new();
         private readonly Dictionary<string, IPlcClient> _plcClients = new();
         private readonly Dictionary<string, CancellationTokenSource> _cancellationTokenSources = new();
+        private readonly Dictionary<string, OpcUaSubscriptionManager> _subscriptionManagers = new();
         private readonly DbContext _dbContext = DbContext.Instance;
 
         // 数据转发服务
@@ -51,6 +53,10 @@ namespace PlcCommunication.App.ViewModels
         private OpcUaAuthType _authType = OpcUaAuthType.Anonymous;
         private string _opcUserName = string.Empty;
         private string _opcPassword = string.Empty;
+        private OpcUaCollectionMode _opcUaCollectionMode = OpcUaCollectionMode.Polling;
+        private int _subscriptionPublishingInterval = 1000;
+        private int _subscriptionSamplingInterval = -1;
+        private double _subscriptionDeadbandValue = 0;
 
         private PlcConnectionItem? _selectedPlc;
         private Variable? _selectedVariable;
@@ -214,6 +220,7 @@ namespace PlcCommunication.App.ViewModels
         public Array SecurityPolicies => Enum.GetValues(typeof(OpcUaSecurityPolicy));
         public Array SecurityModes => Enum.GetValues(typeof(OpcUaSecurityMode));
         public Array AuthTypes => Enum.GetValues(typeof(OpcUaAuthType));
+        public Array CollectionModes => Enum.GetValues(typeof(OpcUaCollectionMode));
 
         // 项目属性
         public ProjectItem? SelectedProject
@@ -328,6 +335,30 @@ namespace PlcCommunication.App.ViewModels
         {
             get => _opcPassword;
             set { _opcPassword = value; OnPropertyChanged(); }
+        }
+
+        public OpcUaCollectionMode OpcUaCollectionMode
+        {
+            get => _opcUaCollectionMode;
+            set { _opcUaCollectionMode = value; OnPropertyChanged(); }
+        }
+
+        public int SubscriptionPublishingInterval
+        {
+            get => _subscriptionPublishingInterval;
+            set { _subscriptionPublishingInterval = value; OnPropertyChanged(); }
+        }
+
+        public int SubscriptionSamplingInterval
+        {
+            get => _subscriptionSamplingInterval;
+            set { _subscriptionSamplingInterval = value; OnPropertyChanged(); }
+        }
+
+        public double SubscriptionDeadbandValue
+        {
+            get => _subscriptionDeadbandValue;
+            set { _subscriptionDeadbandValue = value; OnPropertyChanged(); }
         }
 
         public PlcConnectionItem? SelectedPlc
@@ -602,6 +633,11 @@ namespace PlcCommunication.App.ViewModels
                     AuthType = AuthType,
                     OpcUserName = OpcUserName,
                     OpcPassword = OpcPassword,
+                    // OPC UA 订阅配置
+                    OpcUaCollectionMode = OpcUaCollectionMode,
+                    SubscriptionPublishingInterval = SubscriptionPublishingInterval,
+                    SubscriptionSamplingInterval = SubscriptionSamplingInterval,
+                    SubscriptionDeadbandValue = SubscriptionDeadbandValue,
                     ProjectId = SelectedProject.Id
                 };
 
@@ -631,6 +667,10 @@ namespace PlcCommunication.App.ViewModels
                 AuthType = OpcUaAuthType.Anonymous;
                 OpcUserName = string.Empty;
                 OpcPassword = string.Empty;
+                OpcUaCollectionMode = OpcUaCollectionMode.Polling;
+                SubscriptionPublishingInterval = 1000;
+                SubscriptionSamplingInterval = -1;
+                SubscriptionDeadbandValue = 0;
             }
             catch (Exception ex)
             {
@@ -754,6 +794,13 @@ namespace PlcCommunication.App.ViewModels
                     StatusMessage = connected ? $"已连接: {plcItem.StationName}" : $"连接失败: {plcItem.StationName}";
                 });
 
+                // 如果是 OPC UA 订阅模式，初始化订阅
+                if (connected && client is OpcUaClient opcUaClient &&
+                    opcUaClient.Config.CollectionMode == OpcUaCollectionMode.Subscription)
+                {
+                    await InitializeOpcUaSubscriptionAsync(plcItem, opcUaClient);
+                }
+
                 while (!cancellationToken.IsCancellationRequested)
                 {
                     bool isConnected = client.IsConnected;
@@ -806,6 +853,21 @@ namespace PlcCommunication.App.ViewModels
                 _cancellationTokenSources.Remove(stationName);
             }
 
+            // 清理订阅管理器
+            if (_subscriptionManagers.TryGetValue(stationName, out var subscriptionManager))
+            {
+                try
+                {
+                    subscriptionManager.StopAsync().Wait(3000);
+                    subscriptionManager.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"停止订阅管理器异常: {ex.Message}");
+                }
+                _subscriptionManagers.Remove(stationName);
+            }
+
             if (_plcClients.TryGetValue(stationName, out var client))
             {
                 client.Dispose();
@@ -813,6 +875,101 @@ namespace PlcCommunication.App.ViewModels
             }
 
             _plcThreads.Remove(stationName);
+        }
+
+        /// <summary>
+        /// 初始化 OPC UA 订阅
+        /// </summary>
+        private async Task InitializeOpcUaSubscriptionAsync(PlcConnectionItem plcItem, OpcUaClient opcUaClient)
+        {
+            try
+            {
+                // 获取项目名称
+                if (!_stationProjectMap.TryGetValue(plcItem.StationName, out var projectName))
+                {
+                    projectName = "未知项目";
+                }
+
+                // 获取该站点的变量列表
+                var variables = _dbContext.GetVariablesByStationName(plcItem.StationName);
+                if (variables.Count == 0)
+                {
+                    System.Diagnostics.Debug.WriteLine($"OPC UA 订阅: {plcItem.StationName} 没有配置变量");
+                    return;
+                }
+
+                // 创建订阅管理器
+                var subscriptionManager = new OpcUaSubscriptionManager(
+                    opcUaClient,
+                    plcItem.StationName,
+                    projectName);
+
+                // 订阅数据变化事件（用于转发）
+                subscriptionManager.VariableDataChanged += OnSubscriptionVariableDataChanged;
+
+                // 订阅 UI 更新事件
+                subscriptionManager.UiUpdateRequested += OnSubscriptionUiUpdateRequested;
+
+                // 初始化订阅
+                var config = new OpcUaSubscriptionConfig
+                {
+                    PublishingInterval = plcItem.SubscriptionPublishingInterval,
+                    SamplingInterval = plcItem.SubscriptionSamplingInterval,
+                    DeadbandValue = plcItem.SubscriptionDeadbandValue
+                };
+                await subscriptionManager.InitializeAsync(variables, config);
+
+                // 保存管理器引用
+                _subscriptionManagers[plcItem.StationName] = subscriptionManager;
+
+                UpdateUI(() => StatusMessage = $"OPC UA 订阅已启动: {plcItem.StationName}, 变量数: {variables.Count}");
+                System.Diagnostics.Debug.WriteLine($"OPC UA 订阅初始化完成: {plcItem.StationName}, 变量数: {variables.Count}");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"OPC UA 订阅初始化失败: {ex.Message}");
+                UpdateUI(() => StatusMessage = $"订阅初始化失败: {plcItem.StationName} - {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 订阅数据变化事件处理（推送到转发服务）
+        /// </summary>
+        private void OnSubscriptionVariableDataChanged(object? sender, List<VariableData> variableDataList)
+        {
+            if (variableDataList.Count == 0) return;
+
+            try
+            {
+                // 推送到 TCP 转发服务
+                _forwardService.PushData(variableDataList);
+
+                // 推送到 WebSocket 转发服务
+                _wsForwardService.PushData(variableDataList);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"订阅数据转发异常: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 订阅 UI 更新事件处理
+        /// </summary>
+        private void OnSubscriptionUiUpdateRequested(object? sender, List<(int Id, object? Value)> updates)
+        {
+            if (updates.Count == 0) return;
+
+            UpdateUI(() =>
+            {
+                foreach (var (id, value) in updates)
+                {
+                    if (_variableIndex.TryGetValue(id, out var uiVariable))
+                    {
+                        uiVariable.CurrentValue = value;
+                    }
+                }
+            });
         }
 
         private void UpdateUI(Action action)
@@ -1643,9 +1800,19 @@ namespace PlcCommunication.App.ViewModels
                     // 刷新变量缓存（如果过期）
                     RefreshVariableCacheIfNeeded();
 
-                    // 并行采集所有已连接PLC的变量数据
+                    // 并行采集所有已连接PLC的变量数据（排除使用订阅模式的 OPC UA 客户端）
                     var tasks = _plcClients
                         .Where(kvp => kvp.Value.IsConnected && _variableCache.ContainsKey(kvp.Key))
+                        .Where(kvp =>
+                        {
+                            // 如果是 OPC UA 客户端且使用订阅模式，则排除（由订阅管理器处理）
+                            if (kvp.Value is OpcUaClient opcUaClient &&
+                                opcUaClient.Config.CollectionMode == OpcUaCollectionMode.Subscription)
+                            {
+                                return false;
+                            }
+                            return true;
+                        })
                         .Select(async kvp =>
                         {
                             var stationName = kvp.Key;

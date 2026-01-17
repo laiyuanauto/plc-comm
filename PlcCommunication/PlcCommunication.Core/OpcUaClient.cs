@@ -1,9 +1,62 @@
 using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.Configuration;
+using System.Collections.Concurrent;
 
 namespace PlcCommunication.Core
 {
+    /// <summary>
+    /// OPC UA 数据变化事件参数
+    /// </summary>
+    public class OpcUaDataChangedEventArgs : EventArgs
+    {
+        /// <summary>
+        /// 变化的节点地址
+        /// </summary>
+        public string NodeId { get; set; } = string.Empty;
+
+        /// <summary>
+        /// 新值
+        /// </summary>
+        public object? Value { get; set; }
+
+        /// <summary>
+        /// 服务器时间戳
+        /// </summary>
+        public DateTime ServerTimestamp { get; set; }
+
+        /// <summary>
+        /// 源时间戳（设备时间）
+        /// </summary>
+        public DateTime SourceTimestamp { get; set; }
+
+        /// <summary>
+        /// 状态码
+        /// </summary>
+        public uint StatusCode { get; set; }
+
+        /// <summary>
+        /// 是否状态正常
+        /// </summary>
+        public bool IsGood => Opc.Ua.StatusCode.IsGood(new Opc.Ua.StatusCode(StatusCode));
+    }
+
+    /// <summary>
+    /// OPC UA 批量数据变化事件参数
+    /// </summary>
+    public class OpcUaBatchDataChangedEventArgs : EventArgs
+    {
+        /// <summary>
+        /// 所有变化的数据项
+        /// </summary>
+        public List<OpcUaDataChangedEventArgs> Changes { get; set; } = new();
+
+        /// <summary>
+        /// 时间戳
+        /// </summary>
+        public DateTime Timestamp { get; set; } = DateTime.Now;
+    }
+
     /// <summary>
     /// OPC UA 客户端实现
     /// </summary>
@@ -16,10 +69,38 @@ namespace PlcCommunication.Core
         private bool _disposed;
         private CancellationTokenSource? _reconnectCts;
 
+        // 订阅相关字段
+        private Subscription? _subscription;
+        private readonly Dictionary<string, MonitoredItem> _monitoredItems = new();
+        private readonly object _subscriptionLock = new();
+        private bool _isSubscriptionActive;
+        private List<string>? _pendingResubscribeNodes;
+
+        // 数据变化缓冲（用于批量推送）
+        private readonly ConcurrentQueue<OpcUaDataChangedEventArgs> _dataChangeBuffer = new();
+        private CancellationTokenSource? _bufferFlushCts;
+        private Task? _bufferFlushTask;
+        private const int BufferFlushIntervalMs = 100;
+
         /// <summary>
         /// 连接状态变化事件
         /// </summary>
         public event EventHandler<bool>? ConnectionStateChanged;
+
+        /// <summary>
+        /// 单个数据变化事件
+        /// </summary>
+        public event EventHandler<OpcUaDataChangedEventArgs>? DataChanged;
+
+        /// <summary>
+        /// 批量数据变化事件（推荐使用，减少事件触发次数）
+        /// </summary>
+        public event EventHandler<OpcUaBatchDataChangedEventArgs>? BatchDataChanged;
+
+        /// <summary>
+        /// 订阅状态变化事件
+        /// </summary>
+        public event EventHandler<bool>? SubscriptionStateChanged;
 
         /// <summary>
         /// 是否已连接
@@ -35,6 +116,25 @@ namespace PlcCommunication.Core
         /// 连接配置
         /// </summary>
         public OpcUaConnectionConfig Config => _config;
+
+        /// <summary>
+        /// 订阅是否活动
+        /// </summary>
+        public bool IsSubscriptionActive => _isSubscriptionActive;
+
+        /// <summary>
+        /// 监控项数量
+        /// </summary>
+        public int MonitoredItemCount
+        {
+            get
+            {
+                lock (_subscriptionLock)
+                {
+                    return _monitoredItems.Count;
+                }
+            }
+        }
 
         /// <summary>
         /// 构造函数
@@ -129,6 +229,9 @@ namespace PlcCommunication.Core
             try
             {
                 _reconnectCts?.Cancel();
+
+                // 先删除订阅
+                await DeleteSubscriptionAsync();
 
                 // 使用局部变量避免异步操作中的空引用
                 var session = _session;
@@ -637,6 +740,311 @@ namespace PlcCommunication.Core
 
         #endregion
 
+        #region 订阅功能
+
+        /// <summary>
+        /// 创建订阅
+        /// </summary>
+        /// <param name="config">订阅配置，null 使用默认配置</param>
+        public async Task CreateSubscriptionAsync(OpcUaSubscriptionConfig? config = null)
+        {
+            EnsureConnected();
+
+            lock (_subscriptionLock)
+            {
+                if (_subscription != null)
+                    throw new InvalidOperationException("订阅已存在，请先删除现有订阅");
+            }
+
+            config ??= _config.SubscriptionConfig ?? new OpcUaSubscriptionConfig();
+
+            _subscription = new Subscription(_session!.DefaultSubscription)
+            {
+                PublishingInterval = config.PublishingInterval,
+                KeepAliveCount = config.KeepAliveCount,
+                LifetimeCount = config.KeepAliveCount * 3,
+                MaxNotificationsPerPublish = 0, // 无限制
+                PublishingEnabled = true,
+                Priority = 1
+            };
+
+            _session.AddSubscription(_subscription);
+            await _subscription.CreateAsync();
+
+            _isSubscriptionActive = true;
+            SubscriptionStateChanged?.Invoke(this, true);
+
+            // 启动缓冲刷新任务
+            StartBufferFlushTask();
+
+            System.Diagnostics.Debug.WriteLine($"OPC UA 订阅已创建: PublishingInterval={config.PublishingInterval}ms");
+        }
+
+        /// <summary>
+        /// 添加监控项
+        /// </summary>
+        /// <param name="nodeIds">节点ID列表</param>
+        /// <param name="config">订阅配置</param>
+        /// <returns>成功添加的监控项数量</returns>
+        public async Task<int> AddMonitoredItemsAsync(IEnumerable<string> nodeIds, OpcUaSubscriptionConfig? config = null)
+        {
+            if (_subscription == null)
+                throw new InvalidOperationException("订阅不存在，请先创建订阅");
+
+            config ??= _config.SubscriptionConfig ?? new OpcUaSubscriptionConfig();
+
+            var newItems = new List<MonitoredItem>();
+            var nodeIdList = nodeIds.ToList();
+
+            lock (_subscriptionLock)
+            {
+                foreach (var nodeId in nodeIdList)
+                {
+                    // 跳过已存在的监控项
+                    if (_monitoredItems.ContainsKey(nodeId))
+                        continue;
+
+                    var monitoredItem = new MonitoredItem(_subscription.DefaultItem)
+                    {
+                        StartNodeId = ParseNodeId(nodeId),
+                        AttributeId = Attributes.Value,
+                        DisplayName = nodeId,
+                        MonitoringMode = MonitoringMode.Reporting,
+                        SamplingInterval = config.SamplingInterval,
+                        QueueSize = config.QueueSize,
+                        DiscardOldest = config.DiscardOldest
+                    };
+
+                    // 设置死区过滤器（仅对模拟量有效）
+                    if (config.DeadbandValue > 0)
+                    {
+                        monitoredItem.Filter = new DataChangeFilter
+                        {
+                            DeadbandType = (uint)DeadbandType.Absolute,
+                            DeadbandValue = config.DeadbandValue,
+                            Trigger = DataChangeTrigger.StatusValue
+                        };
+                    }
+
+                    monitoredItem.Notification += OnMonitoredItemNotification;
+                    newItems.Add(monitoredItem);
+                    _monitoredItems[nodeId] = monitoredItem;
+                }
+            }
+
+            if (newItems.Count > 0)
+            {
+                _subscription.AddItems(newItems);
+                await _subscription.ApplyChangesAsync();
+                System.Diagnostics.Debug.WriteLine($"已添加 {newItems.Count} 个监控项");
+            }
+
+            return newItems.Count;
+        }
+
+        /// <summary>
+        /// 分批添加监控项（用于大量点位场景）
+        /// </summary>
+        /// <param name="nodeIds">节点ID列表</param>
+        /// <param name="config">订阅配置</param>
+        /// <param name="batchSize">每批数量</param>
+        /// <returns>成功添加的监控项总数</returns>
+        public async Task<int> AddMonitoredItemsBatchedAsync(
+            IEnumerable<string> nodeIds,
+            OpcUaSubscriptionConfig? config = null,
+            int batchSize = 1000)
+        {
+            var nodeIdList = nodeIds.ToList();
+            int totalAdded = 0;
+
+            for (int i = 0; i < nodeIdList.Count; i += batchSize)
+            {
+                var batch = nodeIdList.Skip(i).Take(batchSize);
+                totalAdded += await AddMonitoredItemsAsync(batch, config);
+
+                // 给服务器一点处理时间
+                if (i + batchSize < nodeIdList.Count)
+                {
+                    await Task.Delay(100);
+                }
+            }
+
+            return totalAdded;
+        }
+
+        /// <summary>
+        /// 移除监控项
+        /// </summary>
+        /// <param name="nodeIds">节点ID列表</param>
+        public async Task RemoveMonitoredItemsAsync(IEnumerable<string> nodeIds)
+        {
+            if (_subscription == null)
+                return;
+
+            var itemsToRemove = new List<MonitoredItem>();
+
+            lock (_subscriptionLock)
+            {
+                foreach (var nodeId in nodeIds)
+                {
+                    if (_monitoredItems.TryGetValue(nodeId, out var item))
+                    {
+                        item.Notification -= OnMonitoredItemNotification;
+                        itemsToRemove.Add(item);
+                        _monitoredItems.Remove(nodeId);
+                    }
+                }
+            }
+
+            if (itemsToRemove.Count > 0)
+            {
+                _subscription.RemoveItems(itemsToRemove);
+                await _subscription.ApplyChangesAsync();
+                System.Diagnostics.Debug.WriteLine($"已移除 {itemsToRemove.Count} 个监控项");
+            }
+        }
+
+        /// <summary>
+        /// 删除订阅
+        /// </summary>
+        public async Task DeleteSubscriptionAsync()
+        {
+            lock (_subscriptionLock)
+            {
+                if (_subscription == null)
+                    return;
+            }
+
+            // 停止缓冲刷新任务
+            StopBufferFlushTask();
+
+            // 移除所有监控项的事件处理
+            lock (_subscriptionLock)
+            {
+                foreach (var item in _monitoredItems.Values)
+                {
+                    item.Notification -= OnMonitoredItemNotification;
+                }
+                _monitoredItems.Clear();
+            }
+
+            try
+            {
+                await _subscription!.DeleteAsync(true);
+                _session?.RemoveSubscription(_subscription);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"删除订阅异常: {ex.Message}");
+            }
+
+            lock (_subscriptionLock)
+            {
+                _subscription = null;
+                _isSubscriptionActive = false;
+            }
+
+            SubscriptionStateChanged?.Invoke(this, false);
+            System.Diagnostics.Debug.WriteLine("OPC UA 订阅已删除");
+        }
+
+        /// <summary>
+        /// 监控项通知处理
+        /// </summary>
+        private void OnMonitoredItemNotification(MonitoredItem item, MonitoredItemNotificationEventArgs e)
+        {
+            try
+            {
+                foreach (var dataValue in item.DequeueValues())
+                {
+                    var eventArgs = new OpcUaDataChangedEventArgs
+                    {
+                        NodeId = item.DisplayName, // DisplayName 存储的是原始 NodeId 字符串
+                        Value = dataValue.Value,
+                        ServerTimestamp = dataValue.ServerTimestamp,
+                        SourceTimestamp = dataValue.SourceTimestamp,
+                        StatusCode = dataValue.StatusCode.Code
+                    };
+
+                    // 触发单个数据变化事件
+                    DataChanged?.Invoke(this, eventArgs);
+
+                    // 加入缓冲区用于批量推送
+                    _dataChangeBuffer.Enqueue(eventArgs);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"处理监控项通知异常: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 启动缓冲刷新任务
+        /// </summary>
+        private void StartBufferFlushTask()
+        {
+            _bufferFlushCts = new CancellationTokenSource();
+            _bufferFlushTask = Task.Run(async () =>
+            {
+                while (!_bufferFlushCts.Token.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await Task.Delay(BufferFlushIntervalMs, _bufferFlushCts.Token);
+                        FlushDataChangeBuffer();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"缓冲刷新异常: {ex.Message}");
+                    }
+                }
+            }, _bufferFlushCts.Token);
+        }
+
+        /// <summary>
+        /// 停止缓冲刷新任务
+        /// </summary>
+        private void StopBufferFlushTask()
+        {
+            _bufferFlushCts?.Cancel();
+            try
+            {
+                _bufferFlushTask?.Wait(1000);
+            }
+            catch { }
+            _bufferFlushCts?.Dispose();
+            _bufferFlushCts = null;
+        }
+
+        /// <summary>
+        /// 刷新数据变化缓冲区
+        /// </summary>
+        private void FlushDataChangeBuffer()
+        {
+            var changes = new List<OpcUaDataChangedEventArgs>();
+
+            while (_dataChangeBuffer.TryDequeue(out var change))
+            {
+                changes.Add(change);
+            }
+
+            if (changes.Count > 0)
+            {
+                BatchDataChanged?.Invoke(this, new OpcUaBatchDataChangedEventArgs
+                {
+                    Changes = changes,
+                    Timestamp = DateTime.Now
+                });
+            }
+        }
+
+        #endregion
+
         #region 私有辅助方法
 
         /// <summary>
@@ -940,6 +1348,21 @@ namespace PlcCommunication.Core
             if (ServiceResult.IsBad(e.Status))
             {
                 System.Diagnostics.Debug.WriteLine($"OPC UA 连接状态异常: {e.Status}");
+
+                // 保存当前监控的节点用于重连后恢复
+                lock (_subscriptionLock)
+                {
+                    if (_monitoredItems.Count > 0)
+                    {
+                        _pendingResubscribeNodes = _monitoredItems.Keys.ToList();
+                        System.Diagnostics.Debug.WriteLine($"保存 {_pendingResubscribeNodes.Count} 个待恢复的监控项");
+                    }
+                }
+
+                // 标记订阅失效
+                _isSubscriptionActive = false;
+                SubscriptionStateChanged?.Invoke(this, false);
+
                 ConnectionStateChanged?.Invoke(this, false);
 
                 if (_config.AutoReconnect)
@@ -968,6 +1391,27 @@ namespace PlcCommunication.Core
                         if (await ConnectAsync())
                         {
                             System.Diagnostics.Debug.WriteLine("OPC UA 重连成功");
+
+                            // 恢复订阅
+                            if (_pendingResubscribeNodes != null && _pendingResubscribeNodes.Count > 0)
+                            {
+                                try
+                                {
+                                    System.Diagnostics.Debug.WriteLine($"开始恢复 {_pendingResubscribeNodes.Count} 个监控项...");
+                                    await CreateSubscriptionAsync(_config.SubscriptionConfig);
+                                    await AddMonitoredItemsBatchedAsync(_pendingResubscribeNodes, _config.SubscriptionConfig);
+                                    System.Diagnostics.Debug.WriteLine("订阅恢复成功");
+                                }
+                                catch (Exception ex)
+                                {
+                                    System.Diagnostics.Debug.WriteLine($"恢复订阅失败: {ex.Message}");
+                                }
+                                finally
+                                {
+                                    _pendingResubscribeNodes = null;
+                                }
+                            }
+
                             break;
                         }
                     }

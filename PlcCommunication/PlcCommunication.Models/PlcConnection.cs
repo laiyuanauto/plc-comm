@@ -94,6 +94,26 @@ namespace PlcCommunication.Models
         [SugarColumn(Length = 200, IsNullable = true)]
         public string? OpcPassword { get; set; }
 
+        /// <summary>
+        /// OPC UA 采集模式（轮询或订阅）
+        /// </summary>
+        public OpcUaCollectionMode OpcUaCollectionMode { get; set; } = OpcUaCollectionMode.Polling;
+
+        /// <summary>
+        /// OPC UA 订阅发布间隔（毫秒）
+        /// </summary>
+        public int SubscriptionPublishingInterval { get; set; } = 1000;
+
+        /// <summary>
+        /// OPC UA 订阅采样间隔（毫秒）
+        /// </summary>
+        public int SubscriptionSamplingInterval { get; set; } = -1;
+
+        /// <summary>
+        /// OPC UA 订阅死区值
+        /// </summary>
+        public double SubscriptionDeadbandValue { get; set; } = 0;
+
         #endregion
 
         /// <summary>
@@ -145,6 +165,10 @@ namespace PlcCommunication.Models
                 AuthType = this.AuthType,
                 OpcUserName = this.OpcUserName,
                 OpcPassword = this.OpcPassword,
+                OpcUaCollectionMode = this.OpcUaCollectionMode,
+                SubscriptionPublishingInterval = this.SubscriptionPublishingInterval,
+                SubscriptionSamplingInterval = this.SubscriptionSamplingInterval,
+                SubscriptionDeadbandValue = this.SubscriptionDeadbandValue,
                 IsEnabled = this.IsEnabled,
                 ProjectId = this.ProjectId,
                 ConnectionStatus = this.IsEnabled ? "未连接" : "已禁用"
@@ -172,6 +196,10 @@ namespace PlcCommunication.Models
         private OpcUaAuthType _authType = OpcUaAuthType.Anonymous;
         private string? _opcUserName;
         private string? _opcPassword;
+        private OpcUaCollectionMode _opcUaCollectionMode = OpcUaCollectionMode.Polling;
+        private int _subscriptionPublishingInterval = 1000;
+        private int _subscriptionSamplingInterval = -1;
+        private double _subscriptionDeadbandValue = 0;
         private bool _isEnabled;
         private int _projectId;
         private string _connectionStatus = "已禁用";
@@ -330,6 +358,42 @@ namespace PlcCommunication.Models
             set => SetProperty(ref _opcPassword, value);
         }
 
+        /// <summary>
+        /// OPC UA 采集模式
+        /// </summary>
+        public OpcUaCollectionMode OpcUaCollectionMode
+        {
+            get => _opcUaCollectionMode;
+            set => SetProperty(ref _opcUaCollectionMode, value);
+        }
+
+        /// <summary>
+        /// OPC UA 订阅发布间隔（毫秒）
+        /// </summary>
+        public int SubscriptionPublishingInterval
+        {
+            get => _subscriptionPublishingInterval;
+            set => SetProperty(ref _subscriptionPublishingInterval, value);
+        }
+
+        /// <summary>
+        /// OPC UA 订阅采样间隔（毫秒）
+        /// </summary>
+        public int SubscriptionSamplingInterval
+        {
+            get => _subscriptionSamplingInterval;
+            set => SetProperty(ref _subscriptionSamplingInterval, value);
+        }
+
+        /// <summary>
+        /// OPC UA 订阅死区值
+        /// </summary>
+        public double SubscriptionDeadbandValue
+        {
+            get => _subscriptionDeadbandValue;
+            set => SetProperty(ref _subscriptionDeadbandValue, value);
+        }
+
         #endregion
 
         /// <summary>
@@ -453,7 +517,14 @@ namespace PlcCommunication.Models
                 SecurityMode = this.SecurityMode,
                 AuthType = this.AuthType,
                 UserName = this.OpcUserName,
-                Password = this.OpcPassword
+                Password = this.OpcPassword,
+                CollectionMode = this.OpcUaCollectionMode,
+                SubscriptionConfig = new OpcUaSubscriptionConfig
+                {
+                    PublishingInterval = this.SubscriptionPublishingInterval,
+                    SamplingInterval = this.SubscriptionSamplingInterval,
+                    DeadbandValue = this.SubscriptionDeadbandValue
+                }
             };
         }
 
@@ -479,6 +550,10 @@ namespace PlcCommunication.Models
                 AuthType = this.AuthType,
                 OpcUserName = this.OpcUserName,
                 OpcPassword = this.OpcPassword,
+                OpcUaCollectionMode = this.OpcUaCollectionMode,
+                SubscriptionPublishingInterval = this.SubscriptionPublishingInterval,
+                SubscriptionSamplingInterval = this.SubscriptionSamplingInterval,
+                SubscriptionDeadbandValue = this.SubscriptionDeadbandValue,
                 IsEnabled = this.IsEnabled,
                 ProjectId = this.ProjectId
             };
