@@ -22,7 +22,8 @@ PlcCommunication/
 │   ├── ModbusTcpClient.cs            # Modbus TCP 协议实现
 │   ├── OpcUaClient.cs                # OPC UA 协议实现
 │   ├── DataForwardService.cs         # TCP 数据转发服务（端口 8888）
-│   └── WebSocketForwardService.cs    # WebSocket 数据转发服务（端口 8889）
+│   ├── WebSocketForwardService.cs    # WebSocket 数据转发服务（端口 8889）
+│   └── MqttForwardService.cs         # MQTT 数据转发服务（2026-01-17 新增）
 ├── PlcCommunication.App/             # WPF 用户界面
 │   ├── App.xaml/.cs                  # 应用程序入口（单例检查、系统托盘）
 │   ├── GlobalUsings.cs               # 全局 using 别名
@@ -43,6 +44,7 @@ PlcCommunication/
 | S7 通讯 | S7.Net 0.20.0 | 西门子 PLC |
 | Modbus 通讯 | NModbus 3.0.81 | Modbus TCP 设备 |
 | OPC UA 通讯 | OPCFoundation.NetStandard.Opc.Ua.Client 1.5.374 | OPC UA 服务器 |
+| MQTT 通讯 | MQTTnet 4.3.7.1207 | MQTT Broker 连接 |
 | 数据库 | SQLite + SqlSugar 5.1.4 | 本地持久化 |
 | Excel | EPPlus 7.5.2 | 导入导出 |
 | 架构 | MVVM | UI 逻辑分离 |
@@ -74,11 +76,12 @@ PlcCommunication/
 2. **变量管理** - 添加/删除/编辑变量、批量写入
 3. **数据读写** - 单变量/批量读取、写入、全部写入
 4. **Excel 操作** - 批量导入导出变量配置
-5. **数据转发** - TCP Server（端口 8888）+ WebSocket Server（端口 8889）实时广播 JSON 数据
+5. **数据转发** - TCP Server（端口 8888）+ WebSocket Server（端口 8889）+ MQTT Client 实时广播 JSON 数据
 6. **系统托盘** - 后台运行、最小化到托盘、双击恢复
 7. **单例运行** - 防止多实例运行
 8. **高性能批量采集** - 支持 10,000+ 点位实时采集（2025-12-17 新增）
 9. **OPC UA 订阅模式** - 支持 50,000+ 点位实时采集，服务器推送数据变化（2026-01-17 新增）
+10. **MQTT 数据转发** - 支持连接 MQTT Broker 发布数据和接收写入请求（2026-01-17 新增）
 
 ## 数据库表结构
 
@@ -190,6 +193,140 @@ public class WebSocketForwardService : IDisposable
     public void Stop();                      // 停止服务
     public void PushData(List<VariableData> variables);  // 推送数据
     public List<string> GetConnectedClients();           // 获取客户端列表
+}
+```
+
+## MQTT 数据转发服务
+
+### 功能说明
+支持连接任意 MQTT Broker（本地/云端），将 PLC 数据按项目/站点分层发布到 MQTT Topic，并支持通过 MQTT 远程写入 PLC 变量。
+
+### 服务配置
+- **默认 Broker**: localhost:1883
+- **支持认证**: 匿名或用户名密码
+- **自动重连**: 支持断线自动重连
+
+### MQTT Topic 结构
+```
+plc/{projectName}/{stationName}/data        # 数据发布（服务端 → 客户端）
+plc/{projectName}/{stationName}/write       # 写入请求（客户端 → 服务端）
+plc/{projectName}/{stationName}/writeResult # 写入结果（服务端 → 客户端）
+```
+
+### 数据格式
+
+**数据发布 (data)**
+```json
+{
+    "timestamp": "2026-01-17T12:00:00",
+    "variables": [
+        {
+            "name": "温度",
+            "address": "DB1.DBD0",
+            "dataType": "Real",
+            "value": 25.5,
+            "remark": "温度传感器"
+        }
+    ]
+}
+```
+
+**写入请求 (write)**
+```json
+{
+    "requestId": "uuid-xxx",
+    "address": "DB1.DBD0",
+    "dataType": "Real",
+    "value": 30.0
+}
+```
+
+**写入结果 (writeResult)**
+```json
+{
+    "requestId": "uuid-xxx",
+    "success": true,
+    "message": "写入成功"
+}
+```
+
+### JavaScript 连接示例
+```javascript
+// 使用 MQTT.js 连接
+const mqtt = require('mqtt');
+
+const client = mqtt.connect('mqtt://localhost:1883');
+
+client.on('connect', () => {
+    console.log('已连接到 MQTT Broker');
+    // 订阅所有 PLC 数据
+    client.subscribe('plc/#');
+});
+
+client.on('message', (topic, message) => {
+    const data = JSON.parse(message.toString());
+
+    if (topic.endsWith('/data')) {
+        // 处理数据发布
+        data.variables.forEach(v => {
+            console.log(`${v.name}: ${v.value}`);
+        });
+    } else if (topic.endsWith('/writeResult')) {
+        // 处理写入结果
+        console.log(`写入结果: ${data.success ? '成功' : '失败'} - ${data.message}`);
+    }
+});
+
+// 发送写入请求
+function writeVariable(projectName, stationName, address, dataType, value) {
+    const topic = `plc/${projectName}/${stationName}/write`;
+    const payload = JSON.stringify({
+        requestId: Date.now().toString(),
+        address: address,
+        dataType: dataType,
+        value: value
+    });
+    client.publish(topic, payload);
+}
+
+// 示例：写入温度设定值
+writeVariable('项目1', 'PLC1', 'DB1.DBD0', 'Real', 30.0);
+```
+
+### 核心类: MqttForwardService
+```csharp
+// 位置: PlcCommunication.Core/MqttForwardService.cs
+
+public class MqttConnectionConfig
+{
+    public string BrokerAddress { get; set; } = "localhost";
+    public int BrokerPort { get; set; } = 1883;
+    public string ClientId { get; set; }
+    public bool UseAuthentication { get; set; } = false;
+    public string? Username { get; set; }
+    public string? Password { get; set; }
+    public bool AutoReconnect { get; set; } = true;
+    public int ReconnectInterval { get; set; } = 5000;
+}
+
+public class MqttForwardService : IDisposable
+{
+    // 属性
+    public bool IsRunning { get; }           // 服务是否运行
+    public bool IsConnected { get; }         // 是否已连接
+    public long PublishedMessageCount { get; } // 已发布消息数
+
+    // 事件
+    public event EventHandler<string>? StatusChanged;       // 状态变更
+    public event EventHandler<string>? ErrorOccurred;       // 错误发生
+    public event EventHandler<WriteRequestEventArgs>? WriteRequested;  // 写入请求
+    public event EventHandler? Connected;                   // 连接成功
+    public event EventHandler? Disconnected;                // 断开连接
+
+    // 方法
+    public Task StartAsync(MqttConnectionConfig config);    // 启动服务
+    public Task StopAsync();                                // 停止服务
+    public void PushData(List<VariableData> variables);     // 推送数据
 }
 ```
 
@@ -377,10 +514,49 @@ await client.WriteAsync("ns=2;s=Temperature", 25.5f, PlcDataType.Real);
 - 数据转发服务支持多客户端连接
 - Excel 导入会自动跳过重复变量
 - OPC UA 客户端支持自动重连和会话保活
+- MQTT 服务支持断线自动重连
 
 ---
 
 ## 开发日志
+
+### 2026-01-17
+
+**MQTT 数据转发功能开发完成**
+
+1. **核心功能实现**
+   - ✅ 添加 MQTTnet NuGet 包（4.3.7.1207）
+   - ✅ 创建 `MqttForwardService` 类
+   - ✅ 实现 MQTT Broker 连接/断开
+   - ✅ 实现数据发布（按项目/站点分层 Topic）
+   - ✅ 实现写入请求订阅和处理
+   - ✅ 实现写入结果发布
+   - ✅ 实现自动重连机制
+
+2. **集成到主程序**
+   - ✅ MainViewModel 添加 MQTT 服务字段和属性
+   - ✅ 添加启动/停止 MQTT 服务命令
+   - ✅ ForwardDataLoopAsync 集成 MQTT 数据推送
+   - ✅ 订阅数据变化事件集成 MQTT 推送
+
+3. **UI 界面**
+   - ✅ 状态栏添加 MQTT 连接状态显示
+   - ✅ 启动/停止按钮
+
+4. **MQTT Topic 结构**
+   - `plc/{projectName}/{stationName}/data` - 数据发布
+   - `plc/{projectName}/{stationName}/write` - 写入请求
+   - `plc/{projectName}/{stationName}/writeResult` - 写入结果
+
+5. **修改的文件清单**
+
+| 文件 | 修改内容 |
+|------|----------|
+| `PlcCommunication.Core.csproj` | 添加 MQTTnet 包引用 |
+| `MqttForwardService.cs` | 新建 MQTT 转发服务 |
+| `MainViewModel.cs` | 集成 MQTT 服务 |
+| `MainWindow.xaml` | 添加 MQTT 状态显示 |
+| `CLAUDE.md` | 更新项目文档 |
 
 ### 2025-12-07
 

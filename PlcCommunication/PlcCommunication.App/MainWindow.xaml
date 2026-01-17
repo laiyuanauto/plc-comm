@@ -29,7 +29,8 @@
         <local:EqualsToVisibilityConverter x:Key="EqualsToVisibilityConverter"/>
     </Window.Resources>
 
-    <materialDesign:DrawerHost IsLeftDrawerOpen="{Binding ElementName=MenuToggleButton, Path=IsChecked}">
+    <materialDesign:DrawerHost IsLeftDrawerOpen="{Binding ElementName=MenuToggleButton, Path=IsChecked}"
+                                IsRightDrawerOpen="{Binding ElementName=MqttConfigToggleButton, Path=IsChecked}">
         <materialDesign:DrawerHost.LeftDrawerContent>
             <DockPanel MinWidth="220">
                 <TextBlock Text="项目管理" FontWeight="Bold" FontSize="18" Padding="16" DockPanel.Dock="Top"/>
@@ -68,6 +69,121 @@
             </DockPanel>
         </materialDesign:DrawerHost.LeftDrawerContent>
 
+        <!-- Right Drawer: MQTT 配置 -->
+        <materialDesign:DrawerHost.RightDrawerContent>
+            <DockPanel MinWidth="300" MaxWidth="400">
+                <TextBlock Text="MQTT 配置" FontWeight="Bold" FontSize="18" Padding="16" DockPanel.Dock="Top"/>
+
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="16">
+                        <!-- Broker 地址 -->
+                        <TextBox Text="{Binding MqttBrokerAddress, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Broker 地址"
+                                 Style="{StaticResource MaterialDesignFloatingHintTextBox}"
+                                 Margin="0,0,0,16"/>
+
+                        <!-- Broker 端口 -->
+                        <TextBox Text="{Binding MqttBrokerPort, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="端口"
+                                 Style="{StaticResource MaterialDesignFloatingHintTextBox}"
+                                 Margin="0,0,0,16"/>
+
+                        <!-- 认证开关 -->
+                        <CheckBox Content="使用用户名密码认证"
+                                  IsChecked="{Binding MqttUseAuthentication}"
+                                  Margin="0,0,0,16"/>
+
+                        <!-- 用户名 -->
+                        <TextBox Text="{Binding MqttUsername, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="用户名"
+                                 Style="{StaticResource MaterialDesignFloatingHintTextBox}"
+                                 Margin="0,0,0,16"
+                                 Visibility="{Binding MqttUseAuthentication, Converter={StaticResource BoolToVis}}"/>
+
+                        <!-- 密码 -->
+                        <PasswordBox x:Name="MqttPasswordBox"
+                                     local:PasswordBoxHelper.BindPassword="True"
+                                     local:PasswordBoxHelper.BoundPassword="{Binding MqttPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     materialDesign:HintAssist.Hint="密码"
+                                     Style="{StaticResource MaterialDesignFloatingHintPasswordBox}"
+                                     Margin="0,0,0,16"
+                                     Visibility="{Binding MqttUseAuthentication, Converter={StaticResource BoolToVis}}"/>
+
+                        <!-- TLS 加密 -->
+                        <Separator Margin="0,8,0,16"/>
+                        <TextBlock Text="安全设置" FontWeight="Bold" Margin="0,0,0,8"/>
+
+                        <CheckBox Content="启用 TLS/SSL 加密"
+                                  IsChecked="{Binding MqttUseTls}"
+                                  ToolTip="启用后将使用加密连接（默认端口 8883）"
+                                  Margin="0,0,0,8"/>
+
+                        <CheckBox Content="允许不受信任的证书"
+                                  IsChecked="{Binding MqttAllowUntrustedCertificates}"
+                                  ToolTip="允许自签名证书（不推荐在生产环境使用）"
+                                  Visibility="{Binding MqttUseTls, Converter={StaticResource BoolToVis}}"
+                                  Margin="16,0,0,16"/>
+
+                        <!-- 状态显示 -->
+                        <materialDesign:Card Padding="12" Margin="0,8,0,16">
+                            <StackPanel>
+                                <TextBlock Text="连接状态" FontWeight="Bold" Margin="0,0,0,8"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <materialDesign:PackIcon Kind="Circle" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <materialDesign:PackIcon.Style>
+                                            <Style TargetType="materialDesign:PackIcon" BasedOn="{StaticResource {x:Type materialDesign:PackIcon}}">
+                                                <Setter Property="Foreground" Value="Gray"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMqttConnected}" Value="True">
+                                                        <Setter Property="Foreground" Value="Green"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </materialDesign:PackIcon.Style>
+                                    </materialDesign:PackIcon>
+                                    <TextBlock VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="未连接"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMqttConnected}" Value="True">
+                                                        <Setter Property="Text" Value="已连接"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </StackPanel>
+                        </materialDesign:Card>
+
+                        <!-- 启动/停止按钮 -->
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <Button Content="启动" Command="{Binding StartMqttServiceCommand}"
+                                    Style="{StaticResource MaterialDesignRaisedDarkButton}"
+                                    IsEnabled="{Binding IsMqttServiceRunning, Converter={StaticResource InverseBoolConverter}}"
+                                    Margin="0,0,8,0" Width="100"/>
+                            <Button Content="停止" Command="{Binding StopMqttServiceCommand}"
+                                    Style="{StaticResource MaterialDesignRaisedButton}"
+                                    IsEnabled="{Binding IsMqttServiceRunning}"
+                                    Width="100"/>
+                        </StackPanel>
+
+                        <!-- 提示信息 -->
+                        <TextBlock TextWrapping="Wrap" Margin="0,24,0,0" Foreground="Gray" FontSize="12">
+                            <Run Text="Topic 格式："/>
+                            <LineBreak/>
+                            <Run Text="plc/{项目名}/{站点名}/data - 数据发布"/>
+                            <LineBreak/>
+                            <Run Text="plc/{项目名}/{站点名}/write - 写入请求"/>
+                            <LineBreak/>
+                            <Run Text="plc/{项目名}/{站点名}/writeResult - 写入结果"/>
+                        </TextBlock>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </materialDesign:DrawerHost.RightDrawerContent>
+
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -77,11 +193,22 @@
 
             <!-- Header -->
             <materialDesign:ColorZone Mode="PrimaryDark" Padding="16" DockPanel.Dock="Top">
-                <StackPanel Orientation="Horizontal">
-                    <ToggleButton Style="{StaticResource MaterialDesignHamburgerToggleButton}" IsChecked="False"
-                                  x:Name="MenuToggleButton"/>
-                    <TextBlock Text="PLC Communication Manager" FontSize="22" VerticalAlignment="Center" Margin="16,0,0,0"/>
-                </StackPanel>
+                <DockPanel>
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                        <ToggleButton Style="{StaticResource MaterialDesignHamburgerToggleButton}" IsChecked="False"
+                                      x:Name="MenuToggleButton"/>
+                        <TextBlock Text="PLC Communication Manager" FontSize="22" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                        <ToggleButton x:Name="MqttConfigToggleButton"
+                                      Style="{StaticResource MaterialDesignFlatPrimaryToggleButton}"
+                                      ToolTip="MQTT 配置"
+                                      Margin="0,0,8,0">
+                            <materialDesign:PackIcon Kind="CloudCog" Width="24" Height="24"/>
+                        </ToggleButton>
+                    </StackPanel>
+                </DockPanel>
             </materialDesign:ColorZone>
 
             <!-- Main Content -->
@@ -442,6 +569,43 @@
                         </Button>
                         <Button Command="{Binding StopWsForwardServiceCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="4,0,0,0" Padding="8,4"
                                 IsEnabled="{Binding IsWsForwardServiceRunning}">
+                            <materialDesign:PackIcon Kind="Stop"/>
+                        </Button>
+
+                        <!-- MQTT 转发服务 -->
+                        <TextBlock Text="MQTT:" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                        <materialDesign:PackIcon Kind="CloudUpload" VerticalAlignment="Center" Margin="4,0,0,0">
+                            <materialDesign:PackIcon.Style>
+                                <Style TargetType="materialDesign:PackIcon" BasedOn="{StaticResource {x:Type materialDesign:PackIcon}}">
+                                    <Setter Property="Foreground" Value="Gray"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsMqttConnected}" Value="True">
+                                            <Setter Property="Foreground" Value="Green"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </materialDesign:PackIcon.Style>
+                        </materialDesign:PackIcon>
+                        <TextBlock VerticalAlignment="Center" Margin="4,0,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="未连接"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsMqttConnected}" Value="True">
+                                            <Setter Property="Text" Value="已连接"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <Button Command="{Binding StartMqttServiceCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="8,0,0,0" Padding="8,4"
+                                IsEnabled="{Binding IsMqttServiceRunning, Converter={StaticResource InverseBoolConverter}}"
+                                ToolTip="启动 MQTT 服务">
+                            <materialDesign:PackIcon Kind="Play"/>
+                        </Button>
+                        <Button Command="{Binding StopMqttServiceCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="4,0,0,0" Padding="8,4"
+                                IsEnabled="{Binding IsMqttServiceRunning}">
                             <materialDesign:PackIcon Kind="Stop"/>
                         </Button>
 

@@ -26,6 +26,7 @@ namespace PlcCommunication.App.ViewModels
         // 数据转发服务
         private readonly DataForwardService _forwardService = new();
         private readonly WebSocketForwardService _wsForwardService = new();
+        private readonly MqttForwardService _mqttForwardService = new();
         private CancellationTokenSource? _forwardCts;
         private Task? _forwardTask;
 
@@ -79,6 +80,17 @@ namespace PlcCommunication.App.ViewModels
         private int _wsForwardPort = 8889;
         private int _wsForwardClientCount;
 
+        // MQTT 转发服务属性
+        private bool _isMqttServiceRunning;
+        private bool _isMqttConnected;
+        private string _mqttBrokerAddress = "localhost";
+        private int _mqttBrokerPort = 1883;
+        private bool _mqttUseAuthentication;
+        private string _mqttUsername = string.Empty;
+        private string _mqttPassword = string.Empty;
+        private bool _mqttUseTls;
+        private bool _mqttAllowUntrustedCertificates;
+
         // 项目管理属性
         private ProjectItem? _selectedProject;
         private string _newProjectName = string.Empty;
@@ -117,6 +129,10 @@ namespace PlcCommunication.App.ViewModels
             StartWsForwardServiceCommand = new RelayCommand(ExecuteStartWsForwardService, CanExecuteStartWsForwardService);
             StopWsForwardServiceCommand = new RelayCommand(ExecuteStopWsForwardService, CanExecuteStopWsForwardService);
 
+            // MQTT 转发服务命令
+            StartMqttServiceCommand = new RelayCommand(ExecuteStartMqttService, CanExecuteStartMqttService);
+            StopMqttServiceCommand = new RelayCommand(ExecuteStopMqttService, CanExecuteStopMqttService);
+
             // OPC UA 节点浏览命令
             BrowseOpcUaNodesCommand = new RelayCommand(ExecuteBrowseOpcUaNodes, CanExecuteBrowseOpcUaNodes);
 
@@ -134,6 +150,13 @@ namespace PlcCommunication.App.ViewModels
             _wsForwardService.ClientConnected += (s, clientId) => UpdateUI(() => WsForwardClientCount = _wsForwardService.ClientCount);
             _wsForwardService.ClientDisconnected += (s, clientId) => UpdateUI(() => WsForwardClientCount = _wsForwardService.ClientCount);
             _wsForwardService.WriteRequested += OnWriteRequested;
+
+            // 注册 MQTT 转发服务事件
+            _mqttForwardService.StatusChanged += (s, msg) => UpdateUI(() => StatusMessage = msg);
+            _mqttForwardService.ErrorOccurred += (s, msg) => UpdateUI(() => StatusMessage = $"MQTT 错误: {msg}");
+            _mqttForwardService.Connected += (s, e) => UpdateUI(() => IsMqttConnected = true);
+            _mqttForwardService.Disconnected += (s, e) => UpdateUI(() => IsMqttConnected = false);
+            _mqttForwardService.WriteRequested += OnWriteRequested;
 
             // 从数据库加载项目
             LoadProjectsFromDb();
@@ -453,6 +476,77 @@ namespace PlcCommunication.App.ViewModels
             set { _wsForwardClientCount = value; OnPropertyChanged(); }
         }
 
+        // MQTT 转发服务属性
+        public bool IsMqttServiceRunning
+        {
+            get => _isMqttServiceRunning;
+            set { _isMqttServiceRunning = value; OnPropertyChanged(); }
+        }
+
+        public bool IsMqttConnected
+        {
+            get => _isMqttConnected;
+            set { _isMqttConnected = value; OnPropertyChanged(); }
+        }
+
+        public string MqttBrokerAddress
+        {
+            get => _mqttBrokerAddress;
+            set { _mqttBrokerAddress = value; OnPropertyChanged(); }
+        }
+
+        public int MqttBrokerPort
+        {
+            get => _mqttBrokerPort;
+            set { _mqttBrokerPort = value; OnPropertyChanged(); }
+        }
+
+        public bool MqttUseAuthentication
+        {
+            get => _mqttUseAuthentication;
+            set { _mqttUseAuthentication = value; OnPropertyChanged(); }
+        }
+
+        public string MqttUsername
+        {
+            get => _mqttUsername;
+            set { _mqttUsername = value; OnPropertyChanged(); }
+        }
+
+        public string MqttPassword
+        {
+            get => _mqttPassword;
+            set { _mqttPassword = value; OnPropertyChanged(); }
+        }
+
+        public bool MqttUseTls
+        {
+            get => _mqttUseTls;
+            set
+            {
+                if (_mqttUseTls != value)
+                {
+                    _mqttUseTls = value;
+                    OnPropertyChanged();
+                    // 自动切换默认端口
+                    if (value && MqttBrokerPort == 1883)
+                    {
+                        MqttBrokerPort = 8883;
+                    }
+                    else if (!value && MqttBrokerPort == 8883)
+                    {
+                        MqttBrokerPort = 1883;
+                    }
+                }
+            }
+        }
+
+        public bool MqttAllowUntrustedCertificates
+        {
+            get => _mqttAllowUntrustedCertificates;
+            set { _mqttAllowUntrustedCertificates = value; OnPropertyChanged(); }
+        }
+
         #endregion
 
         #region Commands
@@ -476,6 +570,10 @@ namespace PlcCommunication.App.ViewModels
         // WebSocket 转发服务命令
         public ICommand StartWsForwardServiceCommand { get; }
         public ICommand StopWsForwardServiceCommand { get; }
+
+        // MQTT 转发服务命令
+        public ICommand StartMqttServiceCommand { get; }
+        public ICommand StopMqttServiceCommand { get; }
 
         // 项目管理命令
         public ICommand AddProjectCommand { get; }
@@ -946,6 +1044,12 @@ namespace PlcCommunication.App.ViewModels
 
                 // 推送到 WebSocket 转发服务
                 _wsForwardService.PushData(variableDataList);
+
+                // 推送到 MQTT 转发服务
+                if (_mqttForwardService.IsConnected)
+                {
+                    _mqttForwardService.PushData(variableDataList);
+                }
             }
             catch (Exception ex)
             {
@@ -1723,6 +1827,49 @@ namespace PlcCommunication.App.ViewModels
             }
         }
 
+        // MQTT 转发服务
+        private bool CanExecuteStartMqttService() => !IsMqttServiceRunning;
+
+        private async void ExecuteStartMqttService()
+        {
+            try
+            {
+                var config = new MqttConnectionConfig
+                {
+                    BrokerAddress = MqttBrokerAddress,
+                    BrokerPort = MqttBrokerPort,
+                    UseAuthentication = MqttUseAuthentication,
+                    Username = MqttUsername,
+                    Password = MqttPassword,
+                    UseTls = MqttUseTls,
+                    AllowUntrustedCertificates = MqttAllowUntrustedCertificates
+                };
+
+                await _mqttForwardService.StartAsync(config);
+                IsMqttServiceRunning = true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"启动 MQTT 服务失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private bool CanExecuteStopMqttService() => IsMqttServiceRunning;
+
+        private async void ExecuteStopMqttService()
+        {
+            try
+            {
+                await _mqttForwardService.StopAsync();
+                IsMqttServiceRunning = false;
+                IsMqttConnected = false;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"停止 MQTT 服务失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         /// <summary>
         /// 刷新变量缓存（如果过期）
         /// </summary>
@@ -1902,6 +2049,12 @@ namespace PlcCommunication.App.ViewModels
                     {
                         _forwardService.PushData(allVariableData);
                         _wsForwardService.PushData(allVariableData);
+
+                        // 推送到 MQTT 服务
+                        if (_mqttForwardService.IsConnected)
+                        {
+                            _mqttForwardService.PushData(allVariableData);
+                        }
                     }
 
                     // 记录采集耗时
@@ -1943,6 +2096,14 @@ namespace PlcCommunication.App.ViewModels
             _forwardCts?.Cancel();
             _forwardService.Stop();
             _forwardService.Dispose();
+
+            // 停止 MQTT 服务
+            try
+            {
+                _mqttForwardService.StopAsync().GetAwaiter().GetResult();
+                _mqttForwardService.Dispose();
+            }
+            catch { }
 
             foreach (var cts in _cancellationTokenSources.Values)
             {
