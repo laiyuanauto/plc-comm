@@ -22,3 +22,15 @@ D:\C#已开发软件\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\Plc
 D:\C#已开发软件\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\refint\PlcCommunication.Core.dll
 D:\C#已开发软件\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.pdb
 D:\C#已开发软件\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\ref\PlcCommunication.Core.dll
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.csproj.AssemblyReference.cache
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.GeneratedMSBuildEditorConfig.editorconfig
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.AssemblyInfoInputs.cache
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.AssemblyInfo.cs
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.csproj.CoreCompileInputs.cache
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.dll
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\refint\PlcCommunication.Core.dll
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.pdb
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\bin\Debug\net8.0\PlcCommunication.Core.deps.json
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\bin\Debug\net8.0\PlcCommunication.Core.dll
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\bin\Debug\net8.0\PlcCommunication.Core.pdb
+E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\ref\PlcCommunication.Core.dll

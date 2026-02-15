@@ -37,6 +37,19 @@
           "buildTransitive/net6.0/Microsoft.Extensions.Logging.Abstractions.targets": {}
         }
       },
+      "MQTTnet/4.3.7.1207": {
+        "type": "package",
+        "compile": {
+          "lib/net7.0/MQTTnet.dll": {
+            "related": ".xml"
+          }
+        },
+        "runtime": {
+          "lib/net7.0/MQTTnet.dll": {
+            "related": ".xml"
+          }
+        }
+      },
       "Newtonsoft.Json/13.0.3": {
         "type": "package",
         "compile": {
@@ -267,6 +280,41 @@
         "useSharedDesignerContext.txt"
       ]
     },
+    "MQTTnet/4.3.7.1207": {
+      "sha512": "ah7aHXoedWp5m5a4zy2u4phOEVj0QFYzOb5tFKQeV8RRBrxp+1QREF4ymZuG8D+hzB2dhtrrG81WxTFv0PzOeQ==",
+      "type": "package",
+      "path": "mqttnet/4.3.7.1207",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "lib/net452/MQTTnet.dll",
+        "lib/net452/MQTTnet.xml",
+        "lib/net461/MQTTnet.dll",
+        "lib/net461/MQTTnet.xml",
+        "lib/net48/MQTTnet.dll",
+        "lib/net48/MQTTnet.xml",
+        "lib/net5.0/MQTTnet.dll",
+        "lib/net5.0/MQTTnet.xml",
+        "lib/net6.0/MQTTnet.dll",
+        "lib/net6.0/MQTTnet.xml",
+        "lib/net7.0/MQTTnet.dll",
+        "lib/net7.0/MQTTnet.xml",
+        "lib/netcoreapp3.1/MQTTnet.dll",
+        "lib/netcoreapp3.1/MQTTnet.xml",
+        "lib/netstandard1.3/MQTTnet.dll",
+        "lib/netstandard1.3/MQTTnet.xml",
+        "lib/netstandard2.0/MQTTnet.dll",
+        "lib/netstandard2.0/MQTTnet.xml",
+        "lib/netstandard2.1/MQTTnet.dll",
+        "lib/netstandard2.1/MQTTnet.xml",
+        "lib/uap10.0.10240/MQTTnet.dll",
+        "lib/uap10.0.10240/MQTTnet.pri",
+        "lib/uap10.0.10240/MQTTnet.xml",
+        "mqttnet.4.3.7.1207.nupkg.sha512",
+        "mqttnet.nuspec",
+        "nuget.png"
+      ]
+    },
     "Newtonsoft.Json/13.0.3": {
       "sha512": "HrC5BXdl00IP9zeV+0Z848QWPAoCr9P3bDEZguI+gkLcBKAOxix/tLEAAHC+UvDNPv4a2d18lOReHMOagPa+zQ==",
       "type": "package",
@@ -479,6 +527,7 @@
   },
   "projectFileDependencyGroups": {
     "net8.0": [
+      "MQTTnet >= 4.3.7.1207",
       "NModbus >= 3.0.81",
       "OPCFoundation.NetStandard.Opc.Ua.Client >= 1.5.374.126",
       "S7netplus >= 0.20.0"
@@ -490,11 +539,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj",
+      "projectUniqueName": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj",
       "projectName": "PlcCommunication.Core",
-      "projectPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj",
+      "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj",
       "packagesPath": "C:\\Users\\32839\\.nuget\\packages\\",
-      "outputPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\obj\\",
+      "outputPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [
         "C:\\Users\\32839\\AppData\\Roaming\\NuGet\\NuGet.Config",
@@ -529,6 +578,10 @@
       "net8.0": {
         "targetAlias": "net8.0",
         "dependencies": {
+          "MQTTnet": {
+            "target": "Package",
+            "version": "[4.3.7.1207, )"
+          },
           "NModbus": {
             "target": "Package",
             "version": "[3.0.81, )"

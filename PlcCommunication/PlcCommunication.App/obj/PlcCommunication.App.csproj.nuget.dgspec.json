@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj": {}
+    "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj": {}
   },
   "projects": {
-    "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj": {
+    "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj",
+        "projectUniqueName": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj",
         "projectName": "PlcCommunication.App",
-        "projectPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj",
+        "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj",
         "packagesPath": "C:\\Users\\32839\\.nuget\\packages\\",
-        "outputPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.App\\obj\\",
+        "outputPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
           "C:\\Users\\32839\\AppData\\Roaming\\NuGet\\NuGet.Config",
@@ -28,11 +28,11 @@
           "net8.0-windows7.0": {
             "targetAlias": "net8.0-windows",
             "projectReferences": {
-              "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj": {
-                "projectPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj"
+              "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj": {
+                "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj"
               },
-              "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj": {
-                "projectPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj"
+              "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj": {
+                "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj"
               }
             }
           }
@@ -103,14 +103,14 @@
         }
       }
     },
-    "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj": {
+    "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj",
+        "projectUniqueName": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj",
         "projectName": "PlcCommunication.Core",
-        "projectPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj",
+        "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj",
         "packagesPath": "C:\\Users\\32839\\.nuget\\packages\\",
-        "outputPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\obj\\",
+        "outputPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
           "C:\\Users\\32839\\AppData\\Roaming\\NuGet\\NuGet.Config",
@@ -145,6 +145,10 @@
         "net8.0": {
           "targetAlias": "net8.0",
           "dependencies": {
+            "MQTTnet": {
+              "target": "Package",
+              "version": "[4.3.7.1207, )"
+            },
             "NModbus": {
               "target": "Package",
               "version": "[3.0.81, )"
@@ -192,14 +196,14 @@
         }
       }
     },
-    "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj": {
+    "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj",
+        "projectUniqueName": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj",
         "projectName": "PlcCommunication.Models",
-        "projectPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj",
+        "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj",
         "packagesPath": "C:\\Users\\32839\\.nuget\\packages\\",
-        "outputPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Models\\obj\\",
+        "outputPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
           "C:\\Users\\32839\\AppData\\Roaming\\NuGet\\NuGet.Config",
@@ -216,8 +220,8 @@
           "net8.0": {
             "targetAlias": "net8.0",
             "projectReferences": {
-              "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj": {
-                "projectPath": "D:\\C#已开发软件\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj"
+              "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj": {
+                "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj"
               }
             }
           }
