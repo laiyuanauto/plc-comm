@@ -5208,19 +5208,19 @@
     ]
   },
   "packageFolders": {
-    "C:\\Users\\32839\\.nuget\\packages\\": {}
+    "C:\\Users\\claude\\.nuget\\packages\\": {}
   },
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj",
+      "projectUniqueName": "C:\\Users\\claude\\Desktop\\PLCC\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj",
       "projectName": "PlcCommunication.App",
-      "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj",
-      "packagesPath": "C:\\Users\\32839\\.nuget\\packages\\",
-      "outputPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\obj\\",
+      "projectPath": "C:\\Users\\claude\\Desktop\\PLCC\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\PlcCommunication.App.csproj",
+      "packagesPath": "C:\\Users\\claude\\.nuget\\packages\\",
+      "outputPath": "C:\\Users\\claude\\Desktop\\PLCC\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.App\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [
-        "C:\\Users\\32839\\AppData\\Roaming\\NuGet\\NuGet.Config",
+        "C:\\Users\\claude\\AppData\\Roaming\\NuGet\\NuGet.Config",
         "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.Offline.config"
       ],
       "originalTargetFrameworks": [
@@ -5234,11 +5234,11 @@
         "net8.0-windows7.0": {
           "targetAlias": "net8.0-windows",
           "projectReferences": {
-            "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj": {
-              "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj"
+            "C:\\Users\\claude\\Desktop\\PLCC\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj": {
+              "projectPath": "C:\\Users\\claude\\Desktop\\PLCC\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Core\\PlcCommunication.Core.csproj"
             },
-            "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj": {
-              "projectPath": "E:\\Gitee\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj"
+            "C:\\Users\\claude\\Desktop\\PLCC\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj": {
+              "projectPath": "C:\\Users\\claude\\Desktop\\PLCC\\plc-communication-assistant\\PlcCommunication\\PlcCommunication.Models\\PlcCommunication.Models.csproj"
             }
           }
         }
@@ -5282,19 +5282,19 @@
         "downloadDependencies": [
           {
             "name": "Microsoft.AspNetCore.App.Ref",
-            "version": "[8.0.22, 8.0.22]"
+            "version": "[8.0.24, 8.0.24]"
           },
           {
             "name": "Microsoft.NETCore.App.Host.win-x64",
-            "version": "[8.0.22, 8.0.22]"
+            "version": "[8.0.24, 8.0.24]"
           },
           {
             "name": "Microsoft.NETCore.App.Ref",
-            "version": "[8.0.22, 8.0.22]"
+            "version": "[8.0.24, 8.0.24]"
           },
           {
             "name": "Microsoft.WindowsDesktop.App.Ref",
-            "version": "[8.0.22, 8.0.22]"
+            "version": "[8.0.24, 8.0.24]"
           }
         ],
         "frameworkReferences": {
@@ -5305,7 +5305,7 @@
             "privateAssets": "none"
           }
         },
-        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.101/PortableRuntimeIdentifierGraph.json"
+        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.103/PortableRuntimeIdentifierGraph.json"
       }
     }
   }

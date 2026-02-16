@@ -41,7 +41,7 @@ namespace PlcCommunication.Models
         private void InitTables()
         {
             // 自动创建或更新表结构（SetStringDefaultLength设置默认字符串长度）
-            Db.CodeFirst.SetStringDefaultLength(100).InitTables<Project, PlcConnection, Variable>();
+            Db.CodeFirst.SetStringDefaultLength(100).InitTables<Project, PlcConnection, Variable, WinccDeviceConfig, WinccVariable>();
         }
 
         #region 项目操作
@@ -220,6 +220,64 @@ namespace PlcCommunication.Models
         public bool DeleteVariable(int id)
         {
             return Db.Deleteable<Variable>().Where(v => v.Id == id).ExecuteCommand() > 0;
+        }
+
+        #endregion
+
+        #region WinCC设备配置操作
+
+        public List<WinccDeviceConfig> GetAllWinccDeviceConfigs()
+        {
+            return Db.Queryable<WinccDeviceConfig>().ToList();
+        }
+
+        public List<WinccDeviceConfig> GetWinccDeviceConfigsByProjectId(int projectId)
+        {
+            return Db.Queryable<WinccDeviceConfig>().Where(d => d.ProjectId == projectId).ToList();
+        }
+
+        public int AddWinccDeviceConfig(WinccDeviceConfig config)
+        {
+            config.CreateTime = DateTime.Now;
+            return Db.Insertable(config).ExecuteReturnIdentity();
+        }
+
+        public bool UpdateWinccDeviceConfig(WinccDeviceConfig config)
+        {
+            config.UpdateTime = DateTime.Now;
+            return Db.Updateable(config).ExecuteCommand() > 0;
+        }
+
+        public bool DeleteWinccDeviceConfig(int id)
+        {
+            Db.Deleteable<WinccVariable>().Where(v => v.DeviceConfigId == id).ExecuteCommand();
+            return Db.Deleteable<WinccDeviceConfig>().Where(d => d.Id == id).ExecuteCommand() > 0;
+        }
+
+        #endregion
+
+        #region WinCC变量操作
+
+        public List<WinccVariable> GetWinccVariablesByDeviceConfigId(int deviceConfigId)
+        {
+            return Db.Queryable<WinccVariable>().Where(v => v.DeviceConfigId == deviceConfigId).ToList();
+        }
+
+        public int AddWinccVariable(WinccVariable variable)
+        {
+            variable.CreateTime = DateTime.Now;
+            return Db.Insertable(variable).ExecuteReturnIdentity();
+        }
+
+        public bool UpdateWinccVariable(WinccVariable variable)
+        {
+            variable.UpdateTime = DateTime.Now;
+            return Db.Updateable(variable).ExecuteCommand() > 0;
+        }
+
+        public bool DeleteWinccVariable(int id)
+        {
+            return Db.Deleteable<WinccVariable>().Where(v => v.Id == id).ExecuteCommand() > 0;
         }
 
         #endregion

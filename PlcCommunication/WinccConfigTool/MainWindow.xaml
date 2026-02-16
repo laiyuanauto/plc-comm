@@ -1,0 +1,70 @@
+<Window x:Class="WinccConfigTool.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sys="clr-namespace:System;assembly=mscorlib"
+        Title="WinCC 变量 → 转发配置生成器" Height="600" Width="800"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 顶部操作栏 -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="BtnImport" Content="导入 Excel" Click="BtnImport_Click" Padding="16,8" FontSize="14"/>
+            <TextBlock x:Name="TxtFileName" VerticalAlignment="Center" Margin="16,0,0,0" Foreground="Gray" FontSize="13"/>
+        </StackPanel>
+
+        <!-- 变量列表 -->
+        <GroupBox Grid.Row="1" Header="变量列表（勾选要包含的变量）" Margin="0,0,0,8">
+            <DataGrid x:Name="DgVariables" AutoGenerateColumns="False" CanUserAddRows="False"
+                      HeadersVisibility="Column" IsReadOnly="False"
+                      SelectionMode="Extended" SelectionUnit="FullRow">
+                <DataGrid.Columns>
+                    <DataGridCheckBoxColumn Header="选中" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="50"/>
+                    <DataGridTextColumn Header="变量名" Binding="{Binding Name}" Width="*" IsReadOnly="True"/>
+                    <DataGridComboBoxColumn Header="数据类型" SelectedItemBinding="{Binding DataType}" Width="120">
+                        <DataGridComboBoxColumn.ItemsSource>
+                            <x:Array Type="sys:String">
+                                <sys:String>Bit</sys:String>
+                                <sys:String>Byte</sys:String>
+                                <sys:String>Word</sys:String>
+                                <sys:String>DWord</sys:String>
+                                <sys:String>Int</sys:String>
+                                <sys:String>DInt</sys:String>
+                                <sys:String>Real</sys:String>
+                                <sys:String>String</sys:String>
+                            </x:Array>
+                        </DataGridComboBoxColumn.ItemsSource>
+                    </DataGridComboBoxColumn>
+                    <DataGridTextColumn Header="备注" Binding="{Binding Remark}" Width="*" IsReadOnly="True"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </GroupBox>
+
+        <!-- 中间操作 -->
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="BtnSelectAll" Content="全选" Click="BtnSelectAll_Click" Padding="12,6" Margin="0,0,8,0"/>
+            <Button x:Name="BtnDeselectAll" Content="全不选" Click="BtnDeselectAll_Click" Padding="12,6" Margin="0,0,8,0"/>
+            <Button x:Name="BtnGenerate" Content="生成 JSON ↓" Click="BtnGenerate_Click" Padding="12,6" FontWeight="Bold" Margin="0,0,16,0"/>
+            <TextBlock x:Name="TxtCount" VerticalAlignment="Center" Foreground="Gray" FontSize="13"/>
+        </StackPanel>
+
+        <!-- JSON 预览 -->
+        <GroupBox Grid.Row="3" Header="JSON 配置预览" Margin="0,0,0,8">
+            <TextBox x:Name="TxtJson" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="13"
+                     IsReadOnly="True" TextWrapping="NoWrap"/>
+        </GroupBox>
+
+        <!-- 底部操作 -->
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="BtnCopy" Content="复制到剪贴板" Click="BtnCopy_Click" Padding="16,8" Margin="0,0,8,0"/>
+            <Button x:Name="BtnSave" Content="保存为 appsettings.json" Click="BtnSave_Click" Padding="16,8"/>
+        </StackPanel>
+    </Grid>
+</Window>

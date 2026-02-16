@@ -212,7 +212,10 @@
             </materialDesign:ColorZone>
 
             <!-- Main Content -->
-            <Grid Grid.Row="1" Margin="8">
+            <TabControl Grid.Row="1" Margin="8" Style="{StaticResource MaterialDesignNavigationRailTabControl}">
+                <!-- PLC 管理 Tab -->
+                <TabItem Header="PLC 管理">
+            <Grid Margin="0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1.2*"/>
                     <ColumnDefinition Width="2*"/>
@@ -515,6 +518,192 @@
                     </materialDesign:Card>
                 </Grid>
             </Grid>
+                </TabItem>
+
+                <!-- WinCC 管理 Tab -->
+                <TabItem Header="WinCC 管理">
+                    <Grid Margin="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.2*"/>
+                            <ColumnDefinition Width="2*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- WinCC 设备列表 -->
+                        <DockPanel Grid.Column="0" Margin="8,0,8,0">
+                            <TextBlock Text="WinCC 设备管理" Style="{StaticResource MaterialDesignHeadline6TextBlock}" DockPanel.Dock="Top" Margin="8"/>
+
+                            <materialDesign:Card DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="8">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Command="{Binding ToggleWinccDeviceCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="0,0,8,0"
+                                            ToolTip="启用/禁用选中设备">
+                                        <TextBlock Text="{Binding SelectedWinccDevice.EnableButtonText, FallbackValue=启用}"/>
+                                    </Button>
+                                    <Button Command="{Binding DeleteWinccDeviceCommand}" Style="{StaticResource MaterialDesignRaisedButton}">
+                                        <TextBlock Text="删除"/>
+                                    </Button>
+                                </StackPanel>
+                            </materialDesign:Card>
+
+                            <DataGrid ItemsSource="{Binding WinccDevices}"
+                                      SelectedItem="{Binding SelectedWinccDevice}"
+                                      AutoGenerateColumns="False" IsReadOnly="True"
+                                      CanUserAddRows="False" Margin="0,8,0,0"
+                                      materialDesign:DataGridAssist.CellPadding="13 8 8 8"
+                                      materialDesign:DataGridAssist.ColumnHeaderPadding="8">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="设备名" Binding="{Binding DeviceName}" Width="*"/>
+                                    <DataGridTextColumn Header="地址" Binding="{Binding ForwarderHost}" Width="Auto"/>
+                                    <DataGridTextColumn Header="端口" Binding="{Binding ForwarderPort}" Width="Auto"/>
+                                    <DataGridTemplateColumn Header="状态" Width="Auto">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <materialDesign:PackIcon Kind="CheckCircle" Foreground="Green" VerticalAlignment="Center" Margin="0,0,4,0"
+                                                                             Visibility="{Binding IsConnected, Converter={StaticResource BoolToVis}}"/>
+                                                    <TextBlock Text="{Binding ConnectionStatus}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+
+                        <!-- WinCC 配置和变量管理 -->
+                        <Grid Grid.Column="1" Margin="8,0,0,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- 添加 WinCC 设备 -->
+                            <materialDesign:Card Margin="0,0,0,8">
+                                <Expander Header="添加 WinCC 设备">
+                                    <Grid Margin="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" Text="{Binding WinccDeviceName, UpdateSourceTrigger=PropertyChanged}"
+                                                 materialDesign:HintAssist.Hint="设备名称" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,8,8,8"/>
+                                        <TextBox Grid.Column="1" Text="{Binding WinccForwarderHost, UpdateSourceTrigger=PropertyChanged}"
+                                                 materialDesign:HintAssist.Hint="转发端地址" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8"/>
+                                        <TextBox Grid.Column="2" Text="{Binding WinccForwarderPort}"
+                                                 materialDesign:HintAssist.Hint="端口 (默认8890)" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="8"/>
+                                        <Button Grid.Column="3" Content="添加设备" Command="{Binding AddWinccDeviceCommand}"
+                                                Style="{StaticResource MaterialDesignRaisedDarkButton}" Margin="8" VerticalAlignment="Bottom"/>
+                                    </Grid>
+                                </Expander>
+                            </materialDesign:Card>
+
+                            <!-- WinCC 变量管理 -->
+                            <materialDesign:Card Grid.Row="1">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Text="WinCC 变量管理" Style="{StaticResource MaterialDesignHeadline6TextBlock}" Margin="16"/>
+
+                                    <!-- 变量输入 -->
+                                    <Border Grid.Row="1" BorderBrush="{DynamicResource MaterialDesignDivider}" BorderThickness="0,0,0,1" Margin="16,0,16,8" Padding="0,0,0,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Grid.Column="0" Text="{Binding WinccVariableName, UpdateSourceTrigger=PropertyChanged}"
+                                                     materialDesign:HintAssist.Hint="WinCC 变量名" Style="{StaticResource MaterialDesignFloatingHintTextBox}"
+                                                     Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                            <ComboBox Grid.Column="1" ItemsSource="{Binding WinccDataTypes}" SelectedItem="{Binding WinccVariableDataType}"
+                                                      materialDesign:HintAssist.Hint="数据类型" Style="{StaticResource MaterialDesignFloatingHintComboBox}"
+                                                      Margin="8,0" VerticalAlignment="Center"/>
+                                            <TextBox Grid.Column="2" Text="{Binding WinccVariableRemark, UpdateSourceTrigger=PropertyChanged}"
+                                                     materialDesign:HintAssist.Hint="备注" Style="{StaticResource MaterialDesignFloatingHintTextBox}"
+                                                     Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- WinCC 变量列表 -->
+                                    <DataGrid Grid.Row="2" ItemsSource="{Binding WinccVariables}" SelectedItem="{Binding SelectedWinccVariable}"
+                                              AutoGenerateColumns="False" CanUserAddRows="False" Margin="8,0"
+                                              materialDesign:DataGridAssist.CellPadding="13 8 8 8"
+                                              materialDesign:DataGridAssist.ColumnHeaderPadding="8"
+                                              VirtualizingPanel.IsVirtualizing="True"
+                                              VirtualizingPanel.VirtualizationMode="Recycling">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="变量名" Binding="{Binding VariableName}" Width="*" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="数据类型" Binding="{Binding DataType}" Width="Auto" IsReadOnly="True"/>
+                                            <DataGridTemplateColumn Header="当前值" Width="*" IsReadOnly="True">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Padding="2">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Text" Value="{Binding CurrentValue}"/>
+                                                                    <Setter Property="Foreground" Value="{DynamicResource MaterialDesignBody}"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding HasError}" Value="True">
+                                                                            <Setter Property="Text" Value="{Binding LastError}"/>
+                                                                            <Setter Property="Foreground" Value="Red"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="写入值" Width="*">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding WriteValue}" Padding="2" Foreground="DodgerBlue"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                                <DataGridTemplateColumn.CellEditingTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding WriteValue, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Padding="2" BorderThickness="0" VerticalContentAlignment="Center"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellEditingTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTextColumn Header="备注" Binding="{Binding Remark}" Width="*" IsReadOnly="True"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+
+                                    <!-- 操作按钮 -->
+                                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="16">
+                                        <Button Command="{Binding ImportWinccVariablesCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="0,0,8,0">
+                                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="FileImport" Margin="0,0,8,0"/><TextBlock Text="导入"/></StackPanel>
+                                        </Button>
+                                        <Button Command="{Binding ExportWinccVariablesCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="0,0,8,0">
+                                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="FileExport" Margin="0,0,8,0"/><TextBlock Text="导出"/></StackPanel>
+                                        </Button>
+                                        <Button Command="{Binding WriteWinccVariableCommand}" Style="{StaticResource MaterialDesignRaisedButton}" ToolTip="写入选中变量" Margin="0,0,8,0">
+                                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Pencil" Margin="0,0,8,0"/><TextBlock Text="写入"/></StackPanel>
+                                        </Button>
+                                        <Button Command="{Binding WriteAllWinccVariablesCommand}" Style="{StaticResource MaterialDesignRaisedButton}" ToolTip="写入所有变量" Margin="0,0,8,0">
+                                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="PencilBox" Margin="0,0,8,0"/><TextBlock Text="全部写入"/></StackPanel>
+                                        </Button>
+                                        <Button Command="{Binding DeleteWinccVariableCommand}" Style="{StaticResource MaterialDesignRaisedButton}" Margin="0,0,8,0">
+                                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Delete" Margin="0,0,8,0"/><TextBlock Text="删除"/></StackPanel>
+                                        </Button>
+                                        <Button Command="{Binding AddWinccVariableCommand}" Style="{StaticResource MaterialDesignRaisedButton}">
+                                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Plus" Margin="0,0,8,0"/><TextBlock Text="添加变量"/></StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </materialDesign:Card>
+                        </Grid>
+                    </Grid>
+                </TabItem>
+            </TabControl>
 
             <!-- Footer / Status Bar -->
             <materialDesign:ColorZone Grid.Row="2" Mode="PrimaryLight" Padding="12,8">
@@ -608,6 +797,33 @@
                                 IsEnabled="{Binding IsMqttServiceRunning}">
                             <materialDesign:PackIcon Kind="Stop"/>
                         </Button>
+
+                        <!-- WinCC 连接状态 -->
+                        <TextBlock Text="WinCC:" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                        <materialDesign:PackIcon Kind="MonitorDashboard" VerticalAlignment="Center" Margin="4,0,0,0">
+                            <materialDesign:PackIcon.Style>
+                                <Style TargetType="materialDesign:PackIcon" BasedOn="{StaticResource {x:Type materialDesign:PackIcon}}">
+                                    <Setter Property="Foreground" Value="Gray"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsWinccConnected}" Value="True">
+                                            <Setter Property="Foreground" Value="Green"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </materialDesign:PackIcon.Style>
+                        </materialDesign:PackIcon>
+                        <TextBlock VerticalAlignment="Center" Margin="4,0,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="未连接"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsWinccConnected}" Value="True">
+                                            <Setter Property="Text" Value="已连接"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
 
                         <!-- 间隔设置 -->
                         <TextBlock VerticalAlignment="Center" Margin="16,0,0,0">

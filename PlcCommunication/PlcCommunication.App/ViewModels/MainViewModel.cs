@@ -15,7 +15,7 @@ namespace PlcCommunication.App.ViewModels
     /// <summary>
     /// 主窗口ViewModel
     /// </summary>
-    public class MainViewModel : INotifyPropertyChanged
+    public partial class MainViewModel : INotifyPropertyChanged
     {
         private readonly Dictionary<string, Thread> _plcThreads = new();
         private readonly Dictionary<string, IPlcClient> _plcClients = new();
@@ -136,6 +136,9 @@ namespace PlcCommunication.App.ViewModels
             // OPC UA 节点浏览命令
             BrowseOpcUaNodesCommand = new RelayCommand(ExecuteBrowseOpcUaNodes, CanExecuteBrowseOpcUaNodes);
 
+            // WinCC 命令初始化
+            InitializeWinccCommands();
+
             // 设置EPPlus许可证（非商业用途）
             ExcelPackage.LicenseContext = OfficeOpenXml.LicenseContext.NonCommercial;
 
@@ -163,6 +166,9 @@ namespace PlcCommunication.App.ViewModels
 
             // 启动已启用的PLC连接
             StartEnabledPlcConnections();
+
+            // 启动已启用的WinCC设备连接
+            StartEnabledWinccDevices();
         }
 
         /// <summary>
@@ -254,6 +260,8 @@ namespace PlcCommunication.App.ViewModels
                 _selectedProject = value;
                 OnPropertyChanged();
                 LoadPlcConnectionsForProject();
+                if (value != null)
+                    LoadWinccDevicesForProject(value.Id);
             }
         }
 
@@ -813,33 +821,47 @@ namespace PlcCommunication.App.ViewModels
         {
             if (SelectedPlc == null) return;
 
-            // 切换启用状态
+            // 立即切换 UI 状态，避免卡顿
             bool newEnabled = !SelectedPlc.IsEnabled;
             SelectedPlc.IsEnabled = newEnabled;
 
-            // 保存到数据库
-            try
-            {
-                var entity = SelectedPlc.ToEntity();
-                _dbContext.UpdatePlcConnection(entity);
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = $"保存状态失败: {ex.Message}";
-            }
+            var plc = SelectedPlc;
+            var stationName = plc.StationName;
 
             if (newEnabled)
             {
-                // 启用：开始连接
-                StartPlcCommunication(SelectedPlc);
-                StatusMessage = $"已启用: {SelectedPlc.StationName}，正在连接...";
+                StatusMessage = $"已启用: {stationName}，正在连接...";
             }
             else
             {
-                // 禁用：停止连接
-                StopPlcCommunication(SelectedPlc.StationName);
-                StatusMessage = $"已禁用: {SelectedPlc.StationName}";
+                StatusMessage = $"已禁用: {stationName}";
             }
+
+            // 异步执行耗时操作，不阻塞 UI 线程
+            _ = Task.Run(async () =>
+            {
+                // 保存到数据库
+                try
+                {
+                    var entity = plc.ToEntity();
+                    _dbContext.UpdatePlcConnection(entity);
+                }
+                catch (Exception ex)
+                {
+                    UpdateUI(() => StatusMessage = $"保存状态失败: {ex.Message}");
+                }
+
+                if (newEnabled)
+                {
+                    // 启用：开始连接（需要在 UI 线程创建，因为涉及字典操作）
+                    UpdateUI(() => StartPlcCommunication(plc));
+                }
+                else
+                {
+                    // 禁用：异步停止连接
+                    await StopPlcCommunicationAsync(stationName);
+                }
+            });
         }
 
         private void StartPlcCommunication(PlcConnectionItem plcItem)
@@ -945,6 +967,11 @@ namespace PlcCommunication.App.ViewModels
 
         private void StopPlcCommunication(string stationName)
         {
+            StopPlcCommunicationAsync(stationName).Wait();
+        }
+
+        private async Task StopPlcCommunicationAsync(string stationName)
+        {
             if (_cancellationTokenSources.TryGetValue(stationName, out var cts))
             {
                 cts.Cancel();
@@ -956,7 +983,8 @@ namespace PlcCommunication.App.ViewModels
             {
                 try
                 {
-                    subscriptionManager.StopAsync().Wait(3000);
+                    using var timeoutCts = new CancellationTokenSource(3000);
+                    await subscriptionManager.StopAsync().WaitAsync(timeoutCts.Token);
                     subscriptionManager.Dispose();
                 }
                 catch (Exception ex)
@@ -2087,6 +2115,14 @@ namespace PlcCommunication.App.ViewModels
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
         }
 
+        protected bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+        {
+            if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+            field = value;
+            OnPropertyChanged(propertyName);
+            return true;
+        }
+
         /// <summary>
         /// 清理资源
         /// </summary>
@@ -2118,6 +2154,13 @@ namespace PlcCommunication.App.ViewModels
             _cancellationTokenSources.Clear();
             _plcClients.Clear();
             _plcThreads.Clear();
+
+            // 停止 WinCC 客户端连接
+            foreach (var client in _winccClients.Values)
+            {
+                try { client.Dispose(); } catch { }
+            }
+            _winccClients.Clear();
         }
     }
 

@@ -34,3 +34,15 @@ E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\bin\
 E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\bin\Debug\net8.0\PlcCommunication.Core.dll
 E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\bin\Debug\net8.0\PlcCommunication.Core.pdb
 E:\Gitee\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\ref\PlcCommunication.Core.dll
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\bin\Debug\net8.0\PlcCommunication.Core.deps.json
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\bin\Debug\net8.0\PlcCommunication.Core.dll
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\bin\Debug\net8.0\PlcCommunication.Core.pdb
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.csproj.AssemblyReference.cache
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.AssemblyInfoInputs.cache
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.AssemblyInfo.cs
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.csproj.CoreCompileInputs.cache
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.dll
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\refint\PlcCommunication.Core.dll
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\PlcCommunication.Core.pdb
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\PlcCommunication.Core\obj\Debug\net8.0\ref\PlcCommunication.Core.dll

@@ -1,0 +1,3 @@
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\publish\WinccForwarder\WinccForwarder.pdb
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\publish\WinccForwarder\appsettings.json
+C:\Users\claude\Desktop\PLCC\plc-communication-assistant\PlcCommunication\publish\WinccForwarder\WinccForwarder.exe
