@@ -12,7 +12,9 @@ namespace PlcCommunication.App.Services
         private readonly string _stationName;
         private readonly string _projectName;
         private readonly Dictionary<string, Variable> _variableMap = new();
+        private readonly Dictionary<string, object?> _latestValues = new();
         private readonly object _lock = new();
+        private System.Threading.Timer? _periodicPushTimer;
         private bool _disposed;
 
         /// <summary>
@@ -70,6 +72,10 @@ namespace PlcCommunication.App.Services
             var nodeIds = variableList.Select(v => v.VariableAddress);
             await _client.AddMonitoredItemsBatchedAsync(nodeIds, config);
 
+            // 启动定时推送（每秒推送所有变量，不管是否变化）
+            _periodicPushTimer?.Dispose();
+            _periodicPushTimer = new System.Threading.Timer(OnPeriodicPush, null, 1000, 1000);
+
             System.Diagnostics.Debug.WriteLine($"OpcUaSubscriptionManager 初始化完成: 站点={_stationName}, 变量数={variableList.Count}");
         }
 
@@ -124,14 +130,51 @@ namespace PlcCommunication.App.Services
         /// </summary>
         public async Task StopAsync()
         {
+            _periodicPushTimer?.Dispose();
+            _periodicPushTimer = null;
+
             await _client.DeleteSubscriptionAsync();
 
             lock (_lock)
             {
                 _variableMap.Clear();
+                _latestValues.Clear();
             }
 
             System.Diagnostics.Debug.WriteLine("OpcUaSubscriptionManager 已停止");
+        }
+
+        /// <summary>
+        /// 定时推送所有变量（每秒触发，不管数据是否变化）
+        /// </summary>
+        private void OnPeriodicPush(object? state)
+        {
+            var variableDataList = new List<VariableData>();
+
+            lock (_lock)
+            {
+                foreach (var kvp in _variableMap)
+                {
+                    var variable = kvp.Value;
+                    _latestValues.TryGetValue(kvp.Key, out var value);
+
+                    variableDataList.Add(new VariableData
+                    {
+                        Name = variable.VariableName,
+                        Address = variable.VariableAddress,
+                        DataType = variable.VariableType.ToString(),
+                        Value = value,
+                        StationName = _stationName,
+                        ProjectName = _projectName,
+                        Remark = variable.Remark ?? string.Empty
+                    });
+                }
+            }
+
+            if (variableDataList.Count > 0)
+            {
+                VariableDataChanged?.Invoke(this, variableDataList);
+            }
         }
 
         /// <summary>
@@ -153,6 +196,9 @@ namespace PlcCommunication.App.Services
                     // 查找对应的变量
                     if (!_variableMap.TryGetValue(change.NodeId, out var variable))
                         continue;
+
+                    // 缓存最新值
+                    _latestValues[change.NodeId] = change.Value;
 
                     // 用于 UI 更新
                     uiUpdates.Add((variable.Id, change.Value));
@@ -202,11 +248,15 @@ namespace PlcCommunication.App.Services
 
             if (disposing)
             {
+                _periodicPushTimer?.Dispose();
+                _periodicPushTimer = null;
+
                 _client.BatchDataChanged -= OnBatchDataChanged;
 
                 lock (_lock)
                 {
                     _variableMap.Clear();
+                    _latestValues.Clear();
                 }
             }
         }

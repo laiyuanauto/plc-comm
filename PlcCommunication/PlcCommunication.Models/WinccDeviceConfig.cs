@@ -28,7 +28,7 @@ namespace PlcCommunication.Models
         /// <summary>
         /// 转发端端口
         /// </summary>
-        public int ForwarderPort { get; set; } = 8890;
+        public int ForwarderPort { get; set; } = 8893;
 
         /// <summary>
         /// 采集间隔（秒）
@@ -45,6 +45,12 @@ namespace PlcCommunication.Models
         /// </summary>
         public int ProjectId { get; set; }
 
+        /// <summary>
+        /// 数据库名称（用于操作员消息查询）
+        /// </summary>
+        [SugarColumn(Length = 100, IsNullable = true)]
+        public string? DatabaseName { get; set; } = "WinccData";
+
         public DateTime CreateTime { get; set; } = DateTime.Now;
 
         [SugarColumn(IsNullable = true)]
@@ -60,7 +66,8 @@ namespace PlcCommunication.Models
                 ForwarderPort = ForwarderPort,
                 CollectionInterval = CollectionInterval,
                 IsEnabled = IsEnabled,
-                ProjectId = ProjectId
+                ProjectId = ProjectId,
+                DatabaseName = DatabaseName ?? "WinccData"
             };
         }
     }
@@ -73,8 +80,9 @@ namespace PlcCommunication.Models
         private int _id;
         private string _deviceName = string.Empty;
         private string _forwarderHost = "127.0.0.1";
-        private int _forwarderPort = 8890;
+        private int _forwarderPort = 8893;
         private int _collectionInterval = 3;
+        private string _databaseName = "WinccData";
         private bool _isEnabled;
         private int _projectId;
         private bool _isConnected;
@@ -99,6 +107,7 @@ namespace PlcCommunication.Models
         public int ForwarderPort { get => _forwarderPort; set => SetProperty(ref _forwarderPort, value); }
         public int CollectionInterval { get => _collectionInterval; set => SetProperty(ref _collectionInterval, value); }
         public int ProjectId { get => _projectId; set => SetProperty(ref _projectId, value); }
+        public string DatabaseName { get => _databaseName; set => SetProperty(ref _databaseName, value); }
 
         public bool IsEnabled
         {
@@ -138,7 +147,8 @@ namespace PlcCommunication.Models
                 ForwarderPort = ForwarderPort,
                 CollectionInterval = CollectionInterval,
                 IsEnabled = IsEnabled,
-                ProjectId = ProjectId
+                ProjectId = ProjectId,
+                DatabaseName = DatabaseName
             };
         }
     }

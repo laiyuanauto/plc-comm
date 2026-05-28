@@ -90,7 +90,8 @@ namespace PlcCommunication.Core
     }
 
     /// <summary>
-    /// WinCC 转发端客户端，连接到 WinccForwarder TCP 服务
+    /// WinCC 转发端客户端，连接到 WinccForwarder TCP 服务。
+    /// 回归旧版简洁逻辑：断了就重连，不做复杂状态管理。
     /// </summary>
     public class WinccForwarderClient : IDisposable
     {
@@ -99,6 +100,7 @@ namespace PlcCommunication.Core
         private CancellationTokenSource? _cts;
         private Task? _receiveTask;
         private Task? _reconnectTask;
+        private CancellationTokenSource? _reconnectCts;
         private bool _autoReconnect;
         private string _host = string.Empty;
         private int _port;
@@ -114,29 +116,10 @@ namespace PlcCommunication.Core
         public string Host => _host;
         public int Port => _port;
 
-        /// <summary>
-        /// 收到变量数据
-        /// </summary>
         public event EventHandler<WinccDataPacket>? DataReceived;
-
-        /// <summary>
-        /// 收到写入结果
-        /// </summary>
         public event EventHandler<WinccDataPacket>? WriteResultReceived;
-
-        /// <summary>
-        /// 连接断开
-        /// </summary>
         public event EventHandler? Disconnected;
-
-        /// <summary>
-        /// 状态变更
-        /// </summary>
         public event EventHandler<string>? StatusChanged;
-
-        /// <summary>
-        /// 错误
-        /// </summary>
         public event EventHandler<string>? ErrorOccurred;
 
         /// <summary>
@@ -147,7 +130,6 @@ namespace PlcCommunication.Core
             _host = host;
             _port = port;
             _autoReconnect = autoReconnect;
-
             return await DoConnectAsync();
         }
 
@@ -155,35 +137,46 @@ namespace PlcCommunication.Core
         {
             try
             {
-                Disconnect(triggerEvent: false);
+                // 清理旧连接
+                try
+                {
+                    _cts?.Cancel();
+                    _stream?.Close();
+                    _client?.Close();
+                }
+                catch { }
+                finally
+                {
+                    _client = null;
+                    _stream = null;
+                    _cts?.Dispose();
+                    _cts = null;
+                }
 
                 _client = new TcpClient();
-                StatusChanged?.Invoke(this, $"正在连接到 {_host}:{_port}...");
-
+                RaiseStatus($"正在连接到 {_host}:{_port}...");
                 await _client.ConnectAsync(_host, _port);
                 _stream = _client.GetStream();
 
                 _cts = new CancellationTokenSource();
                 _receiveTask = Task.Run(() => ReceiveDataAsync(_cts.Token));
 
-                StatusChanged?.Invoke(this, $"已连接到 WinCC 转发服务 {_host}:{_port}");
+                RaiseStatus($"已连接到 WinCC 转发服务 {_host}:{_port}");
                 return true;
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke(this, $"连接失败: {ex.Message}");
-                StatusChanged?.Invoke(this, "连接失败");
+                RaiseError($"连接失败: {ex.Message}");
+                RaiseStatus("连接失败");
 
-                if (_autoReconnect)
+                if (_autoReconnect && _reconnectCts == null)
+                {
                     StartReconnect();
-
+                }
                 return false;
             }
         }
 
-        /// <summary>
-        /// 断开连接
-        /// </summary>
         public void Disconnect()
         {
             Disconnect(triggerEvent: true);
@@ -211,56 +204,47 @@ namespace PlcCommunication.Core
 
             if (triggerEvent)
             {
-                StatusChanged?.Invoke(this, "已断开连接");
-                Disconnected?.Invoke(this, EventArgs.Empty);
+                RaiseStatus("已断开连接");
+                try { Disconnected?.Invoke(this, EventArgs.Empty); } catch { }
             }
         }
 
-        /// <summary>
-        /// 发送写入请求到 WinCC
-        /// </summary>
         public async Task<bool> WriteTagAsync(string tagName, object value)
         {
             if (_stream == null || !IsConnected) return false;
 
             try
             {
-                var request = new WinccWriteRequest
+                var json = JsonSerializer.Serialize(new WinccWriteRequest
                 {
                     TagName = tagName,
                     Value = value
-                };
-
-                var json = JsonSerializer.Serialize(request, _jsonOptions) + "\n";
+                }, _jsonOptions) + "\n";
                 var bytes = Encoding.UTF8.GetBytes(json);
                 await _stream.WriteAsync(bytes);
                 return true;
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke(this, $"发送写入请求失败: {ex.Message}");
+                RaiseError($"发送写入请求失败: {ex.Message}");
                 return false;
             }
         }
 
-        /// <summary>
-        /// 同步变量列表到转发端
-        /// </summary>
         public async Task<bool> SyncTagsAsync(List<WinccSyncTag> tags)
         {
             if (_stream == null || !IsConnected) return false;
 
             try
             {
-                var request = new WinccSyncTagsRequest { Tags = tags };
-                var json = JsonSerializer.Serialize(request, _jsonOptions) + "\n";
+                var json = JsonSerializer.Serialize(new WinccSyncTagsRequest { Tags = tags }, _jsonOptions) + "\n";
                 var bytes = Encoding.UTF8.GetBytes(json);
                 await _stream.WriteAsync(bytes);
                 return true;
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke(this, $"同步变量列表失败: {ex.Message}");
+                RaiseError($"同步变量列表失败: {ex.Message}");
                 return false;
             }
         }
@@ -293,15 +277,21 @@ namespace PlcCommunication.Core
                                 var packet = JsonSerializer.Deserialize<WinccDataPacket>(jsonLine, _jsonOptions);
                                 if (packet != null)
                                 {
+                                    // 转换 JsonElement 为实际类型
+                                    foreach (var v in packet.Variables)
+                                    {
+                                        v.Value = ConvertJsonElement(v.Value);
+                                    }
+
                                     if (packet.Type == "writeResult")
-                                        WriteResultReceived?.Invoke(this, packet);
+                                        try { WriteResultReceived?.Invoke(this, packet); } catch { }
                                     else
-                                        DataReceived?.Invoke(this, packet);
+                                        try { DataReceived?.Invoke(this, packet); } catch { }
                                 }
                             }
                             catch (JsonException ex)
                             {
-                                ErrorOccurred?.Invoke(this, $"JSON 解析错误: {ex.Message}");
+                                RaiseError($"JSON 解析错误: {ex.Message}");
                             }
                         }
                     }
@@ -313,40 +303,89 @@ namespace PlcCommunication.Core
             catch (Exception ex)
             {
                 if (!ct.IsCancellationRequested)
-                    ErrorOccurred?.Invoke(this, $"接收数据错误: {ex.Message}");
+                    RaiseError($"接收数据错误: {ex.Message}");
             }
             finally
             {
-                StatusChanged?.Invoke(this, "连接已断开");
-                Disconnected?.Invoke(this, EventArgs.Empty);
+                // 和旧版一致：总是触发 Disconnected + 重连
+                RaiseStatus("连接已断开");
+                try { Disconnected?.Invoke(this, EventArgs.Empty); } catch { }
 
                 if (_autoReconnect && !ct.IsCancellationRequested)
+                {
                     StartReconnect();
+                }
             }
         }
 
         private void StartReconnect()
         {
             StopReconnect();
+            _reconnectCts = new CancellationTokenSource();
+            var token = _reconnectCts.Token;
+
             _reconnectTask = Task.Run(async () =>
             {
-                while (_autoReconnect && !_disposed)
+                while (!token.IsCancellationRequested && !_disposed)
                 {
-                    await Task.Delay(5000);
-                    if (_autoReconnect && !IsConnected && !_disposed)
+                    try
                     {
-                        StatusChanged?.Invoke(this, "正在重连...");
-                        bool connected = await DoConnectAsync();
-                        if (connected) break;
+                        await Task.Delay(5000, token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+
+                    if (!token.IsCancellationRequested && !IsConnected && !_disposed)
+                    {
+                        RaiseStatus("正在重连...");
+                        if (await DoConnectAsync())
+                        {
+                            break;
+                        }
                     }
                 }
+                _reconnectCts = null;
             });
         }
 
         private void StopReconnect()
         {
-            // 仅标记停止，不阻塞等待
-            _autoReconnect = false;
+            try
+            {
+                _reconnectCts?.Cancel();
+                _reconnectCts?.Dispose();
+            }
+            catch { }
+            _reconnectCts = null;
+        }
+
+        private static object? ConvertJsonElement(object? value)
+        {
+            if (value is not JsonElement element) return value;
+
+            return element.ValueKind switch
+            {
+                JsonValueKind.Number when element.TryGetInt32(out int i) => i,
+                JsonValueKind.Number when element.TryGetInt64(out long l) => l,
+                JsonValueKind.Number when element.TryGetDouble(out double d) => d,
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                JsonValueKind.String => element.GetString(),
+                JsonValueKind.Null => null,
+                _ => element.ToString()
+            };
+        }
+
+        private void RaiseStatus(string msg)
+        {
+            try { StatusChanged?.Invoke(this, msg); } catch { }
+        }
+
+        private void RaiseError(string msg)
+        {
+            try { ErrorOccurred?.Invoke(this, msg); } catch { }
         }
 
         public void Dispose()
@@ -354,15 +393,7 @@ namespace PlcCommunication.Core
             if (!_disposed)
             {
                 _disposed = true;
-                _autoReconnect = false;
-                try
-                {
-                    _cts?.Cancel();
-                    _stream?.Close();
-                    _client?.Close();
-                }
-                catch { }
-                _cts?.Dispose();
+                Disconnect(triggerEvent: false);
             }
         }
     }

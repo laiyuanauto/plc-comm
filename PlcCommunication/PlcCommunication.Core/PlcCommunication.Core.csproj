@@ -7,10 +7,40 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.28.3" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.67.0" />
+    <PackageReference Include="Grpc.Tools" Version="2.67.0" PrivateAssets="All" />
+    <PackageReference Include="InfluxDB.Client" Version="5.0.0" />
     <PackageReference Include="MQTTnet" Version="4.3.7.1207" />
     <PackageReference Include="NModbus" Version="3.0.81" />
     <PackageReference Include="S7netplus" Version="0.20.0" />
     <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Client" Version="1.5.374.126" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="S7CommPlusDriver">
+      <HintPath>..\S7CommPlusDriver\bin\x64\$(Configuration)\S7CommPlusDriver.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="zlib.net">
+      <HintPath>..\Zlib.net\bin\x64\$(Configuration)\zlib.net.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\S7CommPlusDriver\OpenSSL-dll-x64\libcrypto-3-x64.dll">
+      <Link>libcrypto-3-x64.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\S7CommPlusDriver\OpenSSL-dll-x64\libssl-3-x64.dll">
+      <Link>libssl-3-x64.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Protobuf Include="..\Protos\wincc_forward.proto" GrpcServices="Client" Link="Protos\wincc_forward.proto" />
   </ItemGroup>
 
 </Project>

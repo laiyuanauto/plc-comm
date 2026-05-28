@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Input;
 using Microsoft.Win32;
 using OfficeOpenXml;
@@ -12,18 +14,46 @@ namespace PlcCommunication.App.ViewModels
     public partial class MainViewModel
     {
         // WinCC 客户端
-        private readonly Dictionary<int, WinccForwarderClient> _winccClients = new();
+        private readonly Dictionary<int, WinccGrpcClient> _winccClients = new();
+
+        // WinCC 变量查找字典（O(1) 查找）
+        private Dictionary<string, WinccVariable> _winccVariableLookup = new();
+
+        // WinCC 数据缓存（设备ID → 标签名 → 标签数据）
+        private readonly ConcurrentDictionary<int, ConcurrentDictionary<string, WinccTagData>> _winccDataCache = new();
+
+        // WinCC 设备信息映射（设备ID → (设备名, 项目名)），用于定时全量推送
+        private readonly ConcurrentDictionary<int, (string DeviceName, string ProjectName)> _winccDeviceInfoMap = new();
+
+        // WinCC 定时全量推送定时器
+        private System.Threading.Timer? _winccPeriodicPushTimer;
+        private readonly object _winccTimerLock = new();
+
+        // 操作员消息转发
+        private CancellationTokenSource? _operatorMsgForwardCts;
+        private Task? _operatorMsgForwardTask;
+        private readonly ConcurrentDictionary<string, DateTime> _lastOperatorMsgTimes = new();
+        private bool _isOperatorMsgForwardEnabled = true;
+
+        // 操作员消息 UI
+        private WinccDeviceConfigItem? _selectedOperatorMsgDevice;
+        private DateTime? _operatorMsgStartTime;
+        private DateTime? _operatorMsgEndTime;
 
         // WinCC UI 属性 backing fields
         private WinccDeviceConfigItem? _selectedWinccDevice;
         private WinccVariable? _selectedWinccVariable;
         private string _winccDeviceName = string.Empty;
         private string _winccForwarderHost = "127.0.0.1";
-        private int _winccForwarderPort = 8890;
+        private int _winccForwarderPort = 8893;
+        private string _winccDatabaseName = "WinccData";
         private string _winccVariableName = string.Empty;
         private string _winccVariableDataType = "Real";
         private string _winccVariableRemark = string.Empty;
         private bool _isWinccConnected;
+        private string _winccVariableFilterText = string.Empty;
+        private bool _isEditingWinccDevice;
+        private int _editingWinccDeviceId;
 
         // WinCC 数据类型列表
         public string[] WinccDataTypes { get; } = { "Bit", "Byte", "Word", "DWord", "Int", "DInt", "Real", "String" };
@@ -32,6 +62,17 @@ namespace PlcCommunication.App.ViewModels
 
         public ObservableCollection<WinccDeviceConfigItem> WinccDevices { get; } = new();
         public ObservableCollection<WinccVariable> WinccVariables { get; } = new();
+
+        public string WinccVariableFilterText
+        {
+            get => _winccVariableFilterText;
+            set
+            {
+                _winccVariableFilterText = value;
+                OnPropertyChanged(nameof(WinccVariableFilterText));
+                CollectionViewSource.GetDefaultView(WinccVariables).Refresh();
+            }
+        }
 
         public WinccDeviceConfigItem? SelectedWinccDevice
         {
@@ -69,6 +110,12 @@ namespace PlcCommunication.App.ViewModels
             set => SetProperty(ref _winccForwarderPort, value);
         }
 
+        public string WinccDatabaseName
+        {
+            get => _winccDatabaseName;
+            set => SetProperty(ref _winccDatabaseName, value);
+        }
+
         public string WinccVariableName
         {
             get => _winccVariableName;
@@ -93,39 +140,127 @@ namespace PlcCommunication.App.ViewModels
             set => SetProperty(ref _isWinccConnected, value);
         }
 
+        public bool IsEditingWinccDevice
+        {
+            get => _isEditingWinccDevice;
+            set
+            {
+                SetProperty(ref _isEditingWinccDevice, value);
+                OnPropertyChanged(nameof(WinccDeviceFormHeader));
+                OnPropertyChanged(nameof(WinccDeviceFormButtonText));
+            }
+        }
+
+        public string WinccDeviceFormHeader => _isEditingWinccDevice ? "编辑 WinCC 设备" : "添加 WinCC 设备";
+        public string WinccDeviceFormButtonText => _isEditingWinccDevice ? "保存修改" : "添加设备";
+
+        #endregion
+
+        #region 操作员消息属性
+
+        public ObservableCollection<OperatorMessage> OperatorMessages { get; } = new();
+        public ObservableCollection<WinccDeviceConfigItem> OperatorMsgDevices { get; } = new();
+
+        public WinccDeviceConfigItem? SelectedOperatorMsgDevice
+        {
+            get => _selectedOperatorMsgDevice;
+            set => SetProperty(ref _selectedOperatorMsgDevice, value);
+        }
+
+        public DateTime? OperatorMsgStartTime
+        {
+            get => _operatorMsgStartTime;
+            set => SetProperty(ref _operatorMsgStartTime, value);
+        }
+
+        public DateTime? OperatorMsgEndTime
+        {
+            get => _operatorMsgEndTime;
+            set => SetProperty(ref _operatorMsgEndTime, value);
+        }
+
+        public bool IsOperatorMsgForwardEnabled
+        {
+            get => _isOperatorMsgForwardEnabled;
+            set
+            {
+                if (SetProperty(ref _isOperatorMsgForwardEnabled, value))
+                {
+                    if (value && _mqttForwardService.IsConnected)
+                        StartOperatorMsgForward();
+                    else if (!value)
+                        StopOperatorMsgForward();
+                }
+            }
+        }
+
         #endregion
 
         #region WinCC 命令
 
         public ICommand AddWinccDeviceCommand { get; private set; } = null!;
+        public ICommand EditWinccDeviceCommand { get; private set; } = null!;
+        public ICommand CancelEditWinccDeviceCommand { get; private set; } = null!;
         public ICommand DeleteWinccDeviceCommand { get; private set; } = null!;
         public ICommand ToggleWinccDeviceCommand { get; private set; } = null!;
         public ICommand AddWinccVariableCommand { get; private set; } = null!;
         public ICommand DeleteWinccVariableCommand { get; private set; } = null!;
+        public ICommand DeleteAllWinccVariablesCommand { get; private set; } = null!;
+        public ICommand SaveWinccVariableCommand { get; private set; } = null!;
+        public ICommand EditWinccVariableCommand { get; private set; } = null!;
         public ICommand WriteWinccVariableCommand { get; private set; } = null!;
         public ICommand WriteAllWinccVariablesCommand { get; private set; } = null!;
         public ICommand ImportWinccVariablesCommand { get; private set; } = null!;
         public ICommand ExportWinccVariablesCommand { get; private set; } = null!;
+        public ICommand QueryOperatorMessagesCommand { get; private set; } = null!;
+        public ICommand RefreshOperatorMessagesCommand { get; private set; } = null!;
 
         private void InitializeWinccCommands()
         {
-            AddWinccDeviceCommand = new RelayCommand(ExecuteAddWinccDevice, () => !string.IsNullOrWhiteSpace(WinccDeviceName) && SelectedProject != null);
+            AddWinccDeviceCommand = new RelayCommand(ExecuteAddOrSaveWinccDevice, () => !string.IsNullOrWhiteSpace(WinccDeviceName) && (SelectedProject != null || _isEditingWinccDevice));
+            EditWinccDeviceCommand = new RelayCommand(ExecuteEditWinccDevice, () => SelectedWinccDevice != null);
+            CancelEditWinccDeviceCommand = new RelayCommand(ExecuteCancelEditWinccDevice, () => _isEditingWinccDevice);
             DeleteWinccDeviceCommand = new RelayCommand(ExecuteDeleteWinccDevice, () => SelectedWinccDevice != null);
             ToggleWinccDeviceCommand = new RelayCommand(ExecuteToggleWinccDevice, () => SelectedWinccDevice != null);
             AddWinccVariableCommand = new RelayCommand(ExecuteAddWinccVariable, () => SelectedWinccDevice != null && !string.IsNullOrWhiteSpace(WinccVariableName));
             DeleteWinccVariableCommand = new RelayCommand(ExecuteDeleteWinccVariable, () => SelectedWinccVariable != null);
+            DeleteAllWinccVariablesCommand = new RelayCommand(ExecuteDeleteAllWinccVariables, () => SelectedWinccDevice != null && WinccVariables.Count > 0);
+            SaveWinccVariableCommand = new RelayCommand(ExecuteSaveWinccVariable, () => SelectedWinccVariable != null);
+            EditWinccVariableCommand = new RelayCommand(ExecuteEditWinccVariable, () => SelectedWinccVariable != null);
             WriteWinccVariableCommand = new RelayCommand(ExecuteWriteWinccVariable, () => SelectedWinccVariable != null && SelectedWinccDevice != null);
             WriteAllWinccVariablesCommand = new RelayCommand(ExecuteWriteAllWinccVariables, () => SelectedWinccDevice != null && WinccVariables.Count > 0);
             ImportWinccVariablesCommand = new RelayCommand(ExecuteImportWinccVariables, () => SelectedWinccDevice != null);
             ExportWinccVariablesCommand = new RelayCommand(ExecuteExportWinccVariables, () => SelectedWinccDevice != null && WinccVariables.Count > 0);
+            QueryOperatorMessagesCommand = new RelayCommand(ExecuteQueryOperatorMessages, () => OperatorMsgStartTime.HasValue && OperatorMsgEndTime.HasValue);
+            RefreshOperatorMessagesCommand = new RelayCommand(ExecuteRefreshOperatorMessages);
+
+            // 设置 WinCC 变量过滤器
+            CollectionViewSource.GetDefaultView(WinccVariables).Filter = obj =>
+            {
+                if (string.IsNullOrWhiteSpace(_winccVariableFilterText))
+                    return true;
+                if (obj is WinccVariable v)
+                {
+                    if (v.VariableName?.Contains(_winccVariableFilterText, StringComparison.OrdinalIgnoreCase) == true)
+                        return true;
+                    return v.Remark?.Contains(_winccVariableFilterText, StringComparison.OrdinalIgnoreCase) ?? false;
+                }
+                return true;
+            };
         }
 
         #endregion
 
         #region WinCC 设备管理
 
-        private void ExecuteAddWinccDevice()
+        private void ExecuteAddOrSaveWinccDevice()
         {
+            if (_isEditingWinccDevice)
+            {
+                ExecuteSaveWinccDevice();
+                return;
+            }
+
             if (SelectedProject == null || string.IsNullOrWhiteSpace(WinccDeviceName)) return;
 
             try
@@ -135,18 +270,73 @@ namespace PlcCommunication.App.ViewModels
                     DeviceName = WinccDeviceName,
                     ForwarderHost = WinccForwarderHost,
                     ForwarderPort = WinccForwarderPort,
-                    ProjectId = SelectedProject.Id
+                    ProjectId = SelectedProject.Id,
+                    DatabaseName = string.IsNullOrWhiteSpace(WinccDatabaseName) ? "WinccData" : WinccDatabaseName
                 };
 
                 entity.Id = _dbContext.AddWinccDeviceConfig(entity);
                 WinccDevices.Add(entity.ToItem());
-                WinccDeviceName = string.Empty;
+                ClearWinccDeviceForm();
+                LoadOperatorMsgDevices();
                 StatusMessage = $"已添加 WinCC 设备: {entity.DeviceName}";
             }
             catch (Exception ex)
             {
                 StatusMessage = $"添加 WinCC 设备失败: {ex.Message}";
             }
+        }
+
+        private void ExecuteEditWinccDevice()
+        {
+            if (SelectedWinccDevice == null) return;
+
+            _editingWinccDeviceId = SelectedWinccDevice.Id;
+            WinccDeviceName = SelectedWinccDevice.DeviceName;
+            WinccForwarderHost = SelectedWinccDevice.ForwarderHost;
+            WinccForwarderPort = SelectedWinccDevice.ForwarderPort;
+            WinccDatabaseName = SelectedWinccDevice.DatabaseName;
+            IsEditingWinccDevice = true;
+        }
+
+        private void ExecuteSaveWinccDevice()
+        {
+            var item = WinccDevices.FirstOrDefault(d => d.Id == _editingWinccDeviceId);
+            if (item == null) return;
+
+            try
+            {
+                item.DeviceName = WinccDeviceName;
+                item.ForwarderHost = WinccForwarderHost;
+                item.ForwarderPort = WinccForwarderPort;
+                item.DatabaseName = string.IsNullOrWhiteSpace(WinccDatabaseName) ? "WinccData" : WinccDatabaseName;
+
+                var entity = item.ToEntity();
+                entity.UpdateTime = DateTime.Now;
+                _dbContext.UpdateWinccDeviceConfig(entity);
+
+                LoadOperatorMsgDevices();
+                StatusMessage = $"已保存 WinCC 设备修改: {WinccDeviceName}";
+                IsEditingWinccDevice = false;
+                ClearWinccDeviceForm();
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"保存 WinCC 设备失败: {ex.Message}";
+            }
+        }
+
+        private void ExecuteCancelEditWinccDevice()
+        {
+            IsEditingWinccDevice = false;
+            ClearWinccDeviceForm();
+        }
+
+        private void ClearWinccDeviceForm()
+        {
+            WinccDeviceName = string.Empty;
+            WinccForwarderHost = "127.0.0.1";
+            WinccForwarderPort = 8893;
+            WinccDatabaseName = "WinccData";
         }
 
         private void ExecuteDeleteWinccDevice()
@@ -165,6 +355,7 @@ namespace PlcCommunication.App.ViewModels
                     var name = SelectedWinccDevice.DeviceName;
                     WinccDevices.Remove(SelectedWinccDevice);
                     WinccVariables.Clear();
+                    LoadOperatorMsgDevices();
                     StatusMessage = $"已删除 WinCC 设备: {name}";
                 }
                 catch (Exception ex)
@@ -218,16 +409,23 @@ namespace PlcCommunication.App.ViewModels
 
         private void ConnectWinccDevice(WinccDeviceConfigItem device)
         {
-            var client = new WinccForwarderClient();
+            var client = new WinccGrpcClient();
 
+            // 收到数据 → 更新缓存和 UI
             client.DataReceived += (s, packet) =>
             {
                 if (packet.Type == "variables")
                 {
-                    UpdateUI(() => OnWinccDataReceived(device.Id, packet));
+                    UpdateWinccCacheAndForward(device, packet);
+                    UpdateUI(() =>
+                    {
+                        StatusMessage = $"[WinCC:{device.DeviceName}] 收到 {packet.Variables.Count} 个变量数据";
+                        OnWinccDataReceived(device.Id, packet);
+                    });
                 }
             };
 
+            // 写入结果
             client.WriteResultReceived += (s, packet) =>
             {
                 UpdateUI(() =>
@@ -237,48 +435,64 @@ namespace PlcCommunication.App.ViewModels
                 });
             };
 
+            // 状态信息显示
             client.StatusChanged += (s, msg) =>
             {
                 UpdateUI(() => StatusMessage = $"[WinCC:{device.DeviceName}] {msg}");
             };
 
+            // 连接成功（首次连接或重连均触发）
+            client.Connected += (s, e) =>
+            {
+                UpdateUI(() =>
+                {
+                    device.IsConnected = true;
+                    UpdateWinccConnectionStatus();
+                });
+                EnsureWinccPeriodicPushStarted();
+            };
+
+            // 连接断开
             client.Disconnected += (s, e) =>
             {
                 UpdateUI(() =>
                 {
                     device.IsConnected = false;
-                    IsWinccConnected = false;
+                    UpdateWinccConnectionStatus();
                 });
             };
 
             _winccClients[device.Id] = client;
 
-            _ = Task.Run(async () =>
+            // 记录设备信息映射（用于定时全量推送）
+            var projectName = Projects.FirstOrDefault(p => p.Id == device.ProjectId)?.ProjectName ?? string.Empty;
+            _winccDeviceInfoMap[device.Id] = (device.DeviceName, projectName);
+
+            // 构建初始变量列表，随连接一起发送给服务端
+            var initVariables = _dbContext.GetWinccVariablesByDeviceConfigId(device.Id);
+            var initSyncTags = initVariables.Select(v => new WinccSyncTag
             {
-                bool connected = await client.ConnectAsync(device.ForwarderHost, device.ForwarderPort);
-                UpdateUI(() =>
-                {
-                    device.IsConnected = connected;
-                    IsWinccConnected = connected;
-                });
+                Name = v.VariableName,
+                DataType = v.DataType,
+                Remark = v.Remark
+            }).ToList();
 
-                // 连接成功后同步变量列表
-                if (connected)
+            // 初始化数据缓存
+            var initCache = _winccDataCache.GetOrAdd(device.Id, _ => new ConcurrentDictionary<string, WinccTagData>());
+            initCache.Clear();
+            foreach (var v in initVariables)
+            {
+                initCache[v.VariableName] = new WinccTagData
                 {
-                    var variables = _dbContext.GetWinccVariablesByDeviceConfigId(device.Id);
-                    if (variables.Count > 0)
-                    {
-                        var syncTags = variables.Select(v => new WinccSyncTag
-                        {
-                            Name = v.VariableName,
-                            DataType = v.DataType,
-                            Remark = v.Remark
-                        }).ToList();
+                    Name = v.VariableName,
+                    DataType = v.DataType,
+                    Value = null,
+                    Remark = v.Remark ?? string.Empty
+                };
+            }
 
-                        await client.SyncTagsAsync(syncTags);
-                    }
-                }
-            });
+            // 启动连接（Connected/Disconnected 事件驱动 UI 状态更新）
+            _ = client.ConnectAsync(device.ForwarderHost, device.ForwarderPort, initSyncTags);
         }
 
         private void DisconnectWinccDevice(int deviceId)
@@ -289,6 +503,76 @@ namespace PlcCommunication.App.ViewModels
                 client.Dispose();
                 _winccClients.Remove(deviceId);
             }
+            _winccDataCache.TryRemove(deviceId, out _);
+            _winccDeviceInfoMap.TryRemove(deviceId, out _);
+
+            // 如果没有连接的 WinCC 设备了，停止定时推送
+            if (_winccClients.Count == 0)
+            {
+                lock (_winccTimerLock)
+                {
+                    _winccPeriodicPushTimer?.Dispose();
+                    _winccPeriodicPushTimer = null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 确保 WinCC 定时全量推送已启动
+        /// </summary>
+        private void EnsureWinccPeriodicPushStarted()
+        {
+            lock (_winccTimerLock)
+            {
+                if (_winccPeriodicPushTimer != null) return;
+                _winccPeriodicPushTimer = new System.Threading.Timer(OnWinccPeriodicPush, null, 1000, 1000);
+            }
+        }
+
+        /// <summary>
+        /// WinCC 定时全量推送（每秒触发，推送所有 WinCC 设备的所有缓存变量）
+        /// </summary>
+        private void OnWinccPeriodicPush(object? state)
+        {
+            try
+            {
+                foreach (var kvp in _winccDataCache)
+                {
+                    var deviceId = kvp.Key;
+                    var cache = kvp.Value;
+
+                    if (cache.IsEmpty) continue;
+                    if (!_winccDeviceInfoMap.TryGetValue(deviceId, out var deviceInfo)) continue;
+
+                    var variableDataList = cache.Values.Select(tag => new VariableData
+                    {
+                        Name = tag.Name,
+                        Address = tag.Name,
+                        DataType = tag.DataType,
+                        Value = tag.Value,
+                        StationName = deviceInfo.DeviceName,
+                        ProjectName = deviceInfo.ProjectName,
+                        Remark = tag.Remark
+                    }).ToList();
+
+                    if (variableDataList.Count == 0) continue;
+
+                    _forwardService.PushData(variableDataList);
+                    _wsForwardService.PushData(variableDataList);
+                    if (_mqttForwardService.IsConnected)
+                    {
+                        _mqttForwardService.PushData(variableDataList);
+                    }
+                    if (_influxDbService.IsRunning)
+                    {
+                        _influxDbService.PushData(variableDataList);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"WinCC 定时全量推送异常: {ex.Message}");
+            }
         }
 
         private void OnWinccDataReceived(int deviceId, WinccDataPacket packet)
@@ -297,13 +581,39 @@ namespace PlcCommunication.App.ViewModels
 
             foreach (var tagData in packet.Variables)
             {
-                var variable = WinccVariables.FirstOrDefault(v => v.VariableName == tagData.Name);
-                if (variable != null)
+                if (_winccVariableLookup.TryGetValue(tagData.Name, out var variable))
                 {
                     variable.CurrentValue = tagData.Value;
                     variable.LastError = null;
                 }
             }
+        }
+
+        /// <summary>
+        /// 更新 WinCC 数据缓存（仅更新缓存，转发由定时器统一处理）
+        /// </summary>
+        private void UpdateWinccCacheAndForward(WinccDeviceConfigItem device, WinccDataPacket packet)
+        {
+            if (!_winccDataCache.TryGetValue(device.Id, out var cache))
+                return;
+
+            foreach (var tag in packet.Variables)
+            {
+                cache[tag.Name] = tag;
+            }
+        }
+
+        private void RebuildWinccVariableLookup()
+        {
+            _winccVariableLookup = WinccVariables.ToDictionary(v => v.VariableName, v => v);
+        }
+
+        /// <summary>
+        /// 根据所有 WinCC 客户端的实际连接状态更新全局连接标志
+        /// </summary>
+        private void UpdateWinccConnectionStatus()
+        {
+            IsWinccConnected = _winccClients.Values.Any(c => c.IsConnected);
         }
 
         #endregion
@@ -322,6 +632,7 @@ namespace PlcCommunication.App.ViewModels
                 {
                     WinccVariables.Add(v);
                 }
+                RebuildWinccVariableLookup();
             }
             catch (Exception ex)
             {
@@ -352,6 +663,7 @@ namespace PlcCommunication.App.ViewModels
 
                 entity.Id = _dbContext.AddWinccVariable(entity);
                 WinccVariables.Add(entity);
+                RebuildWinccVariableLookup();
                 WinccVariableName = string.Empty;
                 WinccVariableRemark = string.Empty;
                 StatusMessage = $"已添加 WinCC 变量: {entity.VariableName}";
@@ -374,6 +686,7 @@ namespace PlcCommunication.App.ViewModels
                 _dbContext.DeleteWinccVariable(SelectedWinccVariable.Id);
                 var name = SelectedWinccVariable.VariableName;
                 WinccVariables.Remove(SelectedWinccVariable);
+                RebuildWinccVariableLookup();
                 StatusMessage = $"已删除 WinCC 变量: {name}";
 
                 SyncWinccTagsIfConnected();
@@ -381,6 +694,74 @@ namespace PlcCommunication.App.ViewModels
             catch (Exception ex)
             {
                 StatusMessage = $"删除变量失败: {ex.Message}";
+            }
+        }
+
+        private void ExecuteSaveWinccVariable()
+        {
+            if (SelectedWinccVariable == null) return;
+
+            try
+            {
+                SelectedWinccVariable.UpdateTime = DateTime.Now;
+                _dbContext.UpdateWinccVariable(SelectedWinccVariable);
+                RebuildWinccVariableLookup();
+                SyncWinccTagsIfConnected();
+                StatusMessage = $"已保存 WinCC 变量修改: {SelectedWinccVariable.VariableName}";
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"保存 WinCC 变量失败: {ex.Message}";
+            }
+        }
+
+        private void ExecuteEditWinccVariable()
+        {
+            if (SelectedWinccVariable == null) return;
+
+            var dialog = new EditVariableDialog(SelectedWinccVariable)
+            {
+                Owner = Application.Current.MainWindow
+            };
+
+            if (dialog.ShowDialog() == true)
+            {
+                try
+                {
+                    SelectedWinccVariable.UpdateTime = DateTime.Now;
+                    _dbContext.UpdateWinccVariable(SelectedWinccVariable);
+                    RebuildWinccVariableLookup();
+                    SyncWinccTagsIfConnected();
+                    StatusMessage = $"已保存 WinCC 变量修改: {SelectedWinccVariable.VariableName}";
+                }
+                catch (Exception ex)
+                {
+                    StatusMessage = $"保存 WinCC 变量失败: {ex.Message}";
+                }
+            }
+        }
+
+        private void ExecuteDeleteAllWinccVariables()
+        {
+            if (SelectedWinccDevice == null || WinccVariables.Count == 0) return;
+
+            var result = MessageBox.Show(
+                $"确定删除设备 '{SelectedWinccDevice.DeviceName}' 下的所有 {WinccVariables.Count} 个变量？",
+                "确认删除全部", MessageBoxButton.YesNo, MessageBoxImage.Exclamation);
+
+            if (result != MessageBoxResult.Yes) return;
+
+            try
+            {
+                int count = _dbContext.DeleteWinccVariablesByDeviceConfigId(SelectedWinccDevice.Id);
+                WinccVariables.Clear();
+                RebuildWinccVariableLookup();
+                StatusMessage = $"已删除 {count} 个 WinCC 变量";
+                SyncWinccTagsIfConnected();
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"删除全部变量失败: {ex.Message}";
             }
         }
 
@@ -531,6 +912,8 @@ namespace PlcCommunication.App.ViewModels
                 var worksheet = package.Workbook.Worksheets[0];
                 int rowCount = worksheet.Dimension?.Rows ?? 0;
                 int importedCount = 0;
+                int overwrittenCount = 0;
+                var existingWinccVars = WinccVariables.ToDictionary(v => v.VariableName, v => v);
 
                 for (int row = 2; row <= rowCount; row++)
                 {
@@ -539,24 +922,37 @@ namespace PlcCommunication.App.ViewModels
                     var remark = worksheet.Cells[row, 3].Text?.Trim();
 
                     if (string.IsNullOrWhiteSpace(name)) continue;
-                    if (WinccVariables.Any(v => v.VariableName == name)) continue;
 
                     if (string.IsNullOrWhiteSpace(dataType)) dataType = "Real";
 
-                    var entity = new WinccVariable
+                    if (existingWinccVars.TryGetValue(name, out var existingVar))
                     {
-                        VariableName = name,
-                        DataType = dataType,
-                        DeviceConfigId = SelectedWinccDevice.Id,
-                        Remark = string.IsNullOrWhiteSpace(remark) ? null : remark
-                    };
+                        existingVar.DataType = dataType;
+                        existingVar.Remark = string.IsNullOrWhiteSpace(remark) ? null : remark;
+                        _dbContext.UpdateWinccVariable(existingVar);
+                        overwrittenCount++;
+                    }
+                    else
+                    {
+                        var entity = new WinccVariable
+                        {
+                            VariableName = name,
+                            DataType = dataType,
+                            DeviceConfigId = SelectedWinccDevice.Id,
+                            Remark = string.IsNullOrWhiteSpace(remark) ? null : remark
+                        };
 
-                    entity.Id = _dbContext.AddWinccVariable(entity);
-                    WinccVariables.Add(entity);
-                    importedCount++;
+                        entity.Id = _dbContext.AddWinccVariable(entity);
+                        WinccVariables.Add(entity);
+                        existingWinccVars[name] = entity;
+                        importedCount++;
+                    }
                 }
 
-                StatusMessage = $"已导入 {importedCount} 个 WinCC 变量（跳过已有变量）";
+                RebuildWinccVariableLookup();
+                StatusMessage = overwrittenCount > 0
+                    ? $"已导入 {importedCount} 个 WinCC 变量，覆盖 {overwrittenCount} 个同名变量"
+                    : $"已导入 {importedCount} 个 WinCC 变量";
                 SyncWinccTagsIfConnected();
             }
             catch (Exception ex)
@@ -639,6 +1035,169 @@ namespace PlcCommunication.App.ViewModels
             foreach (var config in allConfigs.Where(c => c.IsEnabled))
             {
                 ConnectWinccDevice(config.ToItem());
+            }
+        }
+
+        #endregion
+
+        #region 操作员消息管理
+
+        private void LoadOperatorMsgDevices()
+        {
+            OperatorMsgDevices.Clear();
+            try
+            {
+                foreach (var config in _dbContext.GetAllWinccDeviceConfigs())
+                {
+                    OperatorMsgDevices.Add(config.ToItem());
+                }
+                if (OperatorMsgDevices.Count > 0)
+                {
+                    SelectedOperatorMsgDevice = OperatorMsgDevices[0];
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void StartOperatorMsgForward()
+        {
+            if (_operatorMsgForwardTask == null || _operatorMsgForwardTask.IsCompleted)
+            {
+                _lastOperatorMsgTimes.Clear();
+                _operatorMsgForwardCts = new CancellationTokenSource();
+                _operatorMsgForwardTask = Task.Run(() => OperatorMsgForwardLoopAsync(_operatorMsgForwardCts.Token));
+                StatusMessage = "操作消息 MQTT 转发已启动（全部站点）";
+            }
+        }
+
+        private void StopOperatorMsgForward()
+        {
+            _operatorMsgForwardCts?.Cancel();
+            _operatorMsgForwardCts = null;
+            _operatorMsgForwardTask = null;
+        }
+
+        private async Task OperatorMsgForwardLoopAsync(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(5000, ct);
+
+                    if (!_mqttForwardService.IsConnected)
+                        continue;
+
+                    foreach (var config in _dbContext.GetAllWinccDeviceConfigs())
+                    {
+                        if (ct.IsCancellationRequested) break;
+
+                        string dbName = config.DatabaseName ?? "WinccData";
+                        var lastTime = _lastOperatorMsgTimes.GetOrAdd(dbName, _ => DateTime.Now);
+
+                        List<OperatorMessage> messages;
+                        try
+                        {
+                            messages = _dbContext.GetOperatorMessagesAfterTime(lastTime, dbName);
+                        }
+                        catch
+                        {
+                            continue;
+                        }
+
+                        if (messages.Count == 0) continue;
+
+                        var maxTime = messages.Max(m => m.MsgDateTime);
+                        if (maxTime.HasValue)
+                        {
+                            _lastOperatorMsgTimes[dbName] = maxTime.Value;
+                        }
+
+                        var msgDataList = messages.Select(m => new OperatorMessageData
+                        {
+                            Id = m.Id,
+                            Counter = m.Counter,
+                            MsgNr = m.MsgNr,
+                            State = m.State,
+                            StateText = m.StateText,
+                            DateTime = m.MsgDateTime,
+                            Text1 = m.Text1,
+                            Text2 = m.Text2,
+                            Text3 = m.Text3,
+                            Classname = m.Classname,
+                            Typename = m.Typename,
+                            Priority = m.Priority
+                        }).ToList();
+
+                        _mqttForwardService.PushOperatorMessages(msgDataList);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private void ExecuteRefreshOperatorMessages()
+        {
+            try
+            {
+                string databaseName = SelectedOperatorMsgDevice?.DatabaseName ?? "WinccData";
+                string deviceName = SelectedOperatorMsgDevice?.DeviceName ?? "默认";
+                StatusMessage = $"正在加载操作消息（{deviceName}）...";
+
+                OperatorMessages.Clear();
+                var messages = _dbContext.GetAllOperatorMessages(databaseName);
+                foreach (var msg in messages)
+                {
+                    OperatorMessages.Add(msg);
+                }
+                StatusMessage = $"已加载 {messages.Count} 条操作消息（{deviceName}）";
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"加载操作消息失败: {ex.Message}";
+            }
+        }
+
+        private void ExecuteQueryOperatorMessages()
+        {
+            if (!OperatorMsgStartTime.HasValue || !OperatorMsgEndTime.HasValue)
+            {
+                StatusMessage = "请选择起始时间和结束时间";
+                return;
+            }
+
+            if (OperatorMsgStartTime.Value > OperatorMsgEndTime.Value)
+            {
+                StatusMessage = "起始时间不能大于结束时间";
+                return;
+            }
+
+            try
+            {
+                string databaseName = SelectedOperatorMsgDevice?.DatabaseName ?? "WinccData";
+                string deviceName = SelectedOperatorMsgDevice?.DeviceName ?? "默认";
+                StatusMessage = $"正在查询操作消息（{deviceName}）...";
+
+                OperatorMessages.Clear();
+                var messages = _dbContext.GetOperatorMessagesByDateRange(
+                    OperatorMsgStartTime.Value, OperatorMsgEndTime.Value, databaseName);
+                foreach (var msg in messages)
+                {
+                    OperatorMessages.Add(msg);
+                }
+                StatusMessage = $"查询到 {messages.Count} 条操作消息（{deviceName}，{OperatorMsgStartTime.Value:yyyy-MM-dd HH:mm} ~ {OperatorMsgEndTime.Value:yyyy-MM-dd HH:mm}）";
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"查询操作消息失败: {ex.Message}";
             }
         }
 

@@ -8,17 +8,22 @@ namespace PlcCommunication.Core
         /// <summary>
         /// 西门子S7协议
         /// </summary>
-        S7,
+        S7 = 0,
+
+        /// <summary>
+        /// S7CommPlusDriver鍗忚
+        /// </summary>
+        S7COMM = 3,
 
         /// <summary>
         /// Modbus TCP协议
         /// </summary>
-        ModbusTcp,
+        ModbusTcp = 1,
 
         /// <summary>
         /// OPC UA协议
         /// </summary>
-        OpcUa
+        OpcUa = 2
     }
 
     /// <summary>
@@ -153,6 +158,21 @@ namespace PlcCommunication.Core
         /// 连接超时时间（毫秒），默认5000
         /// </summary>
         public int Timeout { get; set; } = 5000;
+
+        /// <summary>
+        /// S7CommPlusDriver鐢ㄦ埛鍚嶏紙鍙€夛級
+        /// </summary>
+        public string UserName { get; set; } = string.Empty;
+
+        /// <summary>
+        /// S7CommPlusDriver瀵嗙爜锛堝彲閫夛級
+        /// </summary>
+        public string Password { get; set; } = string.Empty;
+
+        /// <summary>
+        /// S7CommPlusDriver connection pool size. Default 4.
+        /// </summary>
+        public int S7CommPlusPoolSize { get; set; } = 4;
     }
 
     /// <summary>

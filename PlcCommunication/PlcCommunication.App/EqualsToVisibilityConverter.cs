@@ -14,10 +14,14 @@ namespace PlcCommunication.App
                 return Visibility.Collapsed;
             }
 
-            string valueStr = value.ToString();
-            string parameterStr = parameter.ToString();
+            string valueStr = value.ToString() ?? string.Empty;
+            string parameterStr = parameter.ToString() ?? string.Empty;
 
-            if (string.Equals(valueStr, parameterStr, StringComparison.OrdinalIgnoreCase))
+            var parameters = parameterStr
+                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Trim());
+
+            if (parameters.Any(p => string.Equals(valueStr, p, StringComparison.OrdinalIgnoreCase)))
             {
                 return Visibility.Visible;
             }

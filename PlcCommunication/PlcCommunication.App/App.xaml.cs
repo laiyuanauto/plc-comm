@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
@@ -28,6 +29,10 @@ public partial class App : Application
             return;
         }
 
+        Trace.Listeners.Clear();
+        Console.SetOut(TextWriter.Null);
+        Console.SetError(TextWriter.Null);
+
         base.OnStartup(e);
 
         // 捕获UI线程未处理的异常
@@ -39,12 +44,21 @@ public partial class App : Application
         // 捕获Task中未处理的异常
         TaskScheduler.UnobservedTaskException += TaskScheduler_UnobservedTaskException;
 
+        // 显示登录窗口
+        var loginWindow = new LoginWindow();
+        if (loginWindow.ShowDialog() != true || !loginWindow.LoginSucceeded)
+        {
+            Shutdown();
+            return;
+        }
+
         // 初始化系统托盘图标
         InitializeNotifyIcon();
 
         // 创建并显示主窗口
         _mainWindow = new MainWindow();
         _mainWindow.Closing += MainWindow_Closing;
+        Current.MainWindow = _mainWindow;
         _mainWindow.Show();
     }
 
@@ -131,6 +145,12 @@ public partial class App : Application
         if (_mainWindow != null)
         {
             _mainWindow.Closing -= MainWindow_Closing;
+
+            // 清理 ViewModel 后台资源（PLC 连接、转发服务等）
+            if (_mainWindow.DataContext is ViewModels.MainViewModel viewModel)
+            {
+                viewModel.Cleanup();
+            }
         }
 
         // 清理托盘图标

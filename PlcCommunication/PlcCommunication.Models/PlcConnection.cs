@@ -59,6 +59,24 @@ namespace PlcCommunication.Models
         /// </summary>
         public byte SlaveAddress { get; set; } = 1;
 
+        /// <summary>
+        /// S7CommPlusDriver connection pool size. Default 4.
+        /// </summary>
+        [SugarColumn(IsNullable = true)]
+        public int? S7CommPlusPoolSize { get; set; } = 4;
+
+        /// <summary>
+        /// S7COMM用户名（可选）
+        /// </summary>
+        [SugarColumn(Length = 100, IsNullable = true)]
+        public string? S7CommUserName { get; set; }
+
+        /// <summary>
+        /// S7COMM密码（可选）
+        /// </summary>
+        [SugarColumn(Length = 200, IsNullable = true)]
+        public string? S7CommPassword { get; set; }
+
         #region OPC UA 相关字段
 
         /// <summary>
@@ -159,6 +177,9 @@ namespace PlcCommunication.Models
                 Port = this.Port,
                 CpuType = this.CpuType,
                 SlaveAddress = this.SlaveAddress,
+                S7CommPlusPoolSize = this.S7CommPlusPoolSize.GetValueOrDefault(4),
+                S7CommUserName = this.S7CommUserName,
+                S7CommPassword = this.S7CommPassword,
                 EndpointUrl = this.EndpointUrl,
                 SecurityPolicy = this.SecurityPolicy,
                 SecurityMode = this.SecurityMode,
@@ -190,6 +211,9 @@ namespace PlcCommunication.Models
         private int _port = 102;
         private PlcCpuType _cpuType = PlcCpuType.S71200;
         private byte _slaveAddress = 1;
+        private int _s7CommPlusPoolSize = 4;
+        private string? _s7CommUserName;
+        private string? _s7CommPassword;
         private string? _endpointUrl;
         private OpcUaSecurityPolicy _securityPolicy = OpcUaSecurityPolicy.None;
         private OpcUaSecurityMode _securityMode = OpcUaSecurityMode.None;
@@ -300,6 +324,33 @@ namespace PlcCommunication.Models
         {
             get => _slaveAddress;
             set => SetProperty(ref _slaveAddress, value);
+        }
+
+        /// <summary>
+        /// S7CommPlusDriver connection pool size.
+        /// </summary>
+        public int S7CommPlusPoolSize
+        {
+            get => _s7CommPlusPoolSize;
+            set => SetProperty(ref _s7CommPlusPoolSize, Math.Clamp(value <= 0 ? 4 : value, 1, 32));
+        }
+
+        /// <summary>
+        /// S7COMM用户名（可选）
+        /// </summary>
+        public string? S7CommUserName
+        {
+            get => _s7CommUserName;
+            set => SetProperty(ref _s7CommUserName, value);
+        }
+
+        /// <summary>
+        /// S7COMM密码（可选）
+        /// </summary>
+        public string? S7CommPassword
+        {
+            get => _s7CommPassword;
+            set => SetProperty(ref _s7CommPassword, value);
         }
 
         #region OPC UA 属性
@@ -462,6 +513,7 @@ namespace PlcCommunication.Models
         public string ProtocolDisplay => Protocol switch
         {
             ProtocolType.S7 => "S7",
+            ProtocolType.S7COMM => "S7COMM",
             ProtocolType.ModbusTcp => "Modbus",
             ProtocolType.OpcUa => "OPC UA",
             _ => "未知"
@@ -484,6 +536,30 @@ namespace PlcCommunication.Models
                 CpuType = this.CpuType,
                 Rack = this.Rack,
                 Slot = this.Slot
+            };
+        }
+
+        /// <summary>
+        /// 杞崲涓篠7COMM杩炴帴閰嶇疆
+        /// </summary>
+        public PlcConnectionConfig ToS7CommConfig()
+        {
+            var userName = string.IsNullOrWhiteSpace(this.S7CommUserName)
+                ? this.OpcUserName
+                : this.S7CommUserName;
+            var password = string.IsNullOrWhiteSpace(this.S7CommPassword)
+                ? this.OpcPassword
+                : this.S7CommPassword;
+
+            return new PlcConnectionConfig
+            {
+                IpAddress = this.IpAddress,
+                CpuType = this.CpuType,
+                Rack = this.Rack,
+                Slot = this.Slot,
+                UserName = userName ?? string.Empty,
+                Password = password ?? string.Empty,
+                S7CommPlusPoolSize = this.S7CommPlusPoolSize
             };
         }
 
@@ -544,6 +620,9 @@ namespace PlcCommunication.Models
                 Port = this.Port,
                 CpuType = this.CpuType,
                 SlaveAddress = this.SlaveAddress,
+                S7CommPlusPoolSize = this.S7CommPlusPoolSize,
+                S7CommUserName = this.S7CommUserName,
+                S7CommPassword = this.S7CommPassword,
                 EndpointUrl = this.EndpointUrl,
                 SecurityPolicy = this.SecurityPolicy,
                 SecurityMode = this.SecurityMode,

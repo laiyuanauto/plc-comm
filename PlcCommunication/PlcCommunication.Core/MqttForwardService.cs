@@ -82,6 +82,11 @@ namespace PlcCommunication.Core
         public string RequestId { get; set; } = Guid.NewGuid().ToString();
 
         /// <summary>
+        /// 变量名称
+        /// </summary>
+        public string VariableName { get; set; } = string.Empty;
+
+        /// <summary>
         /// 变量地址
         /// </summary>
         public string Address { get; set; } = string.Empty;
@@ -269,12 +274,12 @@ namespace PlcCommunication.Core
                 // 启动发布任务
                 _publishTask = Task.Run(() => PublishLoopAsync(_cts.Token));
 
-                StatusChanged?.Invoke(this, $"MQTT 服务已启动，Broker: {config.BrokerAddress}:{config.BrokerPort}");
+                RaiseStatusChanged($"MQTT 服务已启动，Broker: {config.BrokerAddress}:{config.BrokerPort}");
             }
             catch (Exception ex)
             {
                 _isRunning = false;
-                ErrorOccurred?.Invoke(this, $"启动 MQTT 服务失败: {ex.Message}");
+                RaiseError($"启动 MQTT 服务失败: {ex.Message}");
                 throw;
             }
         }
@@ -313,11 +318,11 @@ namespace PlcCommunication.Core
                 while (_publishQueue.TryDequeue(out _)) { }
 
                 _isRunning = false;
-                StatusChanged?.Invoke(this, "MQTT 服务已停止");
+                RaiseStatusChanged("MQTT 服务已停止");
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke(this, $"停止 MQTT 服务失败: {ex.Message}");
+                RaiseError($"停止 MQTT 服务失败: {ex.Message}");
             }
         }
 
@@ -365,6 +370,30 @@ namespace PlcCommunication.Core
         }
 
         /// <summary>
+        /// 推送操作员消息到 MQTT
+        /// </summary>
+        public void PushOperatorMessages(List<OperatorMessageData> messages)
+        {
+            if (!_isRunning || !IsConnected || messages == null || messages.Count == 0)
+                return;
+
+            var packet = new MqttOperatorMessagePacket
+            {
+                Timestamp = DateTime.Now,
+                Messages = messages
+            };
+
+            var payload = JsonSerializer.Serialize(packet, _jsonOptions);
+
+            while (_publishQueue.Count >= MaxQueueSize)
+            {
+                _publishQueue.TryDequeue(out _);
+            }
+
+            _publishQueue.Enqueue(("plc/operatorMessages", payload));
+        }
+
+        /// <summary>
         /// 连接到 MQTT Broker
         /// </summary>
         private async Task ConnectAsync()
@@ -407,13 +436,13 @@ namespace PlcCommunication.Core
                 var options = optionsBuilder.Build();
 
                 var tlsInfo = _config.UseTls ? " (TLS)" : "";
-                StatusChanged?.Invoke(this, $"正在连接到 MQTT Broker: {_config.BrokerAddress}:{_config.BrokerPort}{tlsInfo}");
+                RaiseStatusChanged($"正在连接到 MQTT Broker: {_config.BrokerAddress}:{_config.BrokerPort}{tlsInfo}");
 
                 await _mqttClient.ConnectAsync(options, _cts?.Token ?? CancellationToken.None);
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke(this, $"连接 MQTT Broker 失败: {ex.Message}");
+                RaiseError($"连接 MQTT Broker 失败: {ex.Message}");
                 throw;
             }
         }
@@ -423,8 +452,8 @@ namespace PlcCommunication.Core
         /// </summary>
         private async Task OnConnectedAsync(MqttClientConnectedEventArgs args)
         {
-            StatusChanged?.Invoke(this, "已连接到 MQTT Broker");
-            Connected?.Invoke(this, EventArgs.Empty);
+            RaiseStatusChanged("已连接到 MQTT Broker");
+            try { Connected?.Invoke(this, EventArgs.Empty); } catch { }
 
             // 订阅写入请求 Topic: plc/+/+/write
             try
@@ -434,11 +463,11 @@ namespace PlcCommunication.Core
                     .Build();
 
                 await _mqttClient!.SubscribeAsync(subscribeOptions);
-                StatusChanged?.Invoke(this, "已订阅写入请求 Topic: plc/+/+/write");
+                RaiseStatusChanged("已订阅写入请求 Topic: plc/+/+/write");
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke(this, $"订阅写入 Topic 失败: {ex.Message}");
+                RaiseError($"订阅写入 Topic 失败: {ex.Message}");
             }
         }
 
@@ -447,8 +476,8 @@ namespace PlcCommunication.Core
         /// </summary>
         private Task OnDisconnectedAsync(MqttClientDisconnectedEventArgs args)
         {
-            StatusChanged?.Invoke(this, "已断开 MQTT Broker 连接");
-            Disconnected?.Invoke(this, EventArgs.Empty);
+            RaiseStatusChanged("已断开 MQTT Broker 连接");
+            try { Disconnected?.Invoke(this, EventArgs.Empty); } catch { }
 
             // 如果服务仍在运行且配置了自动重连，则启动重连
             if (_isRunning && _config?.AutoReconnect == true)
@@ -483,7 +512,7 @@ namespace PlcCommunication.Core
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke(this, $"处理 MQTT 消息失败: {ex.Message}");
+                RaiseError($"处理 MQTT 消息失败: {ex.Message}");
             }
         }
 
@@ -570,7 +599,7 @@ namespace PlcCommunication.Core
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke(this, $"处理写入请求失败: {ex.Message}");
+                RaiseError($"处理写入请求失败: {ex.Message}");
             }
         }
 
@@ -597,7 +626,7 @@ namespace PlcCommunication.Core
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke(this, $"发布写入结果失败: {ex.Message}");
+                RaiseError($"发布写入结果失败: {ex.Message}");
             }
         }
 
@@ -632,7 +661,7 @@ namespace PlcCommunication.Core
                 }
                 catch (Exception ex)
                 {
-                    ErrorOccurred?.Invoke(this, $"发布消息失败: {ex.Message}");
+                    RaiseError($"发布消息失败: {ex.Message}");
                     await Task.Delay(100, cancellationToken);
                 }
             }
@@ -654,7 +683,7 @@ namespace PlcCommunication.Core
                 {
                     try
                     {
-                        StatusChanged?.Invoke(this, $"正在尝试重新连接 MQTT Broker...");
+                        RaiseStatusChanged($"正在尝试重新连接 MQTT Broker...");
                         await Task.Delay(_config?.ReconnectInterval ?? 5000, _cts?.Token ?? CancellationToken.None);
 
                         if (!_isRunning)
@@ -670,7 +699,7 @@ namespace PlcCommunication.Core
                     }
                     catch (Exception ex)
                     {
-                        ErrorOccurred?.Invoke(this, $"重连失败: {ex.Message}");
+                        RaiseError($"重连失败: {ex.Message}");
                     }
                 }
             });
@@ -679,6 +708,16 @@ namespace PlcCommunication.Core
         /// <summary>
         /// 清理 Topic 段中的特殊字符
         /// </summary>
+        private void RaiseStatusChanged(string message)
+        {
+            try { StatusChanged?.Invoke(this, message); } catch { }
+        }
+
+        private void RaiseError(string message)
+        {
+            try { ErrorOccurred?.Invoke(this, message); } catch { }
+        }
+
         private static string SanitizeTopicSegment(string segment)
         {
             if (string.IsNullOrEmpty(segment))

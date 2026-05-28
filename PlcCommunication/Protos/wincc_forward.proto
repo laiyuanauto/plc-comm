@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+option csharp_namespace = "PlcCommunication.Grpc";
+
+package wincc;
+
+// WinCC 数据转发 gRPC 服务
+// WinCCAlarmViewer 作为服务端（推送数据），PlcCommunication.App 作为客户端（接收数据）
+service WinccForwarder {
+  // 服务端流式推送：客户端订阅后，服务端持续推送变量数据
+  rpc Subscribe (SubscribeRequest) returns (stream DataPacket);
+
+  // 客户端同步变量列表到服务端
+  rpc SyncTags (SyncTagsRequest) returns (SyncTagsResponse);
+
+  // 客户端请求写入 WinCC 变量
+  rpc WriteTag (WriteTagRequest) returns (WriteTagResponse);
+}
+
+// 订阅请求
+message SubscribeRequest {
+  string client_id = 1;  // 客户端标识
+}
+
+// 变量数据包（服务端 → 客户端）
+message DataPacket {
+  int64 timestamp_ticks = 1;     // UTC ticks
+  repeated TagData variables = 2;
+}
+
+// 单个变量数据
+message TagData {
+  string name = 1;
+  string data_type = 2;
+  string remark = 3;
+  oneof value {
+    int32 int_value = 10;
+    int64 long_value = 11;
+    double double_value = 12;
+    bool bool_value = 13;
+    string string_value = 14;
+  }
+  bool has_value = 20;  // false 表示值为 null
+}
+
+// 同步变量列表请求
+message SyncTagsRequest {
+  repeated TagConfig tags = 1;
+}
+
+message TagConfig {
+  string name = 1;
+  string data_type = 2;
+  string remark = 3;
+}
+
+message SyncTagsResponse {
+  bool success = 1;
+  string message = 2;
+  int32 tag_count = 3;
+}
+
+// 写入请求
+message WriteTagRequest {
+  string request_id = 1;
+  string tag_name = 2;
+  oneof value {
+    int32 int_value = 10;
+    int64 long_value = 11;
+    double double_value = 12;
+    bool bool_value = 13;
+    string string_value = 14;
+  }
+}
+
+message WriteTagResponse {
+  string request_id = 1;
+  bool success = 2;
+  string message = 3;
+}

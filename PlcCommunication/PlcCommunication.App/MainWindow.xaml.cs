@@ -16,13 +16,5 @@ public partial class MainWindow : Window
         InitializeComponent();
     }
 
-    private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
-    {
-        // 清理ViewModel资源
-        if (DataContext is MainViewModel viewModel)
-        {
-            viewModel.Cleanup();
-        }
-    }
 }
 

@@ -3,11 +3,13 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Input;
 using Microsoft.Win32;
 using OfficeOpenXml;
 using PlcCommunication.Core;
 using PlcCommunication.Models;
+using PlcCommunication.Models.Rbac;
 using PlcCommunication.App.Services;
 
 namespace PlcCommunication.App.ViewModels
@@ -27,13 +29,16 @@ namespace PlcCommunication.App.ViewModels
         private readonly DataForwardService _forwardService = new();
         private readonly WebSocketForwardService _wsForwardService = new();
         private readonly MqttForwardService _mqttForwardService = new();
+        private readonly MqttBrokerService _mqttBrokerService = new();
+        private readonly InfluxDbForwardService _influxDbService = new();
+        private readonly RbacApiService _rbacApiService;
         private CancellationTokenSource? _forwardCts;
         private Task? _forwardTask;
 
         // 高性能批量采集缓存
         private Dictionary<string, List<Variable>> _variableCache = new();
         private Dictionary<string, string> _stationProjectMap = new();  // 站点名 -> 项目名
-        private Dictionary<int, Variable> _variableIndex = new();  // 变量ID -> UI变量对象
+        private volatile Dictionary<int, Variable> _variableIndex = new();  // 变量ID -> UI变量对象（volatile 保证跨线程可见性）
         private DateTime _cacheExpiry = DateTime.MinValue;
         private readonly object _cacheLock = new();
         private const int CacheRefreshSeconds = 30;  // 缓存刷新间隔
@@ -46,6 +51,9 @@ namespace PlcCommunication.App.ViewModels
         private int _port = 102;
         private PlcCpuType _cpuType = PlcCpuType.S71200;
         private byte _slaveAddress = 1;
+        private int _s7CommPlusPoolSize = 4;
+        private string _s7CommUserName = string.Empty;
+        private string _s7CommPassword = string.Empty;
 
         // OPC UA 相关字段
         private string _endpointUrl = "opc.tcp://localhost:4840";
@@ -62,18 +70,25 @@ namespace PlcCommunication.App.ViewModels
         private PlcConnectionItem? _selectedPlc;
         private Variable? _selectedVariable;
         private string _statusMessage = "就绪";
+        private bool _isEditingPlc;
+        private int _editingPlcId;
 
         // 变量输入属性
         private string _variableName = string.Empty;
         private string _variableAddress = string.Empty;
         private PlcDataType _variableType = PlcDataType.Bit;
         private string _variableRemark = string.Empty;
+        private string _variableFilterText = string.Empty;
 
         // 数据转发服务属性
         private bool _isForwardServiceRunning;
         private int _forwardPort = 8888;
         private int _forwardClientCount;
         private int _forwardInterval = 1000;
+
+        // RBAC 认证属性
+        private bool _tcpUseAuthentication = true;
+        private bool _wsUseAuthentication = true;
 
         // WebSocket 转发服务属性
         private bool _isWsForwardServiceRunning;
@@ -83,13 +98,31 @@ namespace PlcCommunication.App.ViewModels
         // MQTT 转发服务属性
         private bool _isMqttServiceRunning;
         private bool _isMqttConnected;
+        private int _mqttClientCount;
         private string _mqttBrokerAddress = "localhost";
         private int _mqttBrokerPort = 1883;
-        private bool _mqttUseAuthentication;
+        private bool _mqttUseAuthentication = true;
         private string _mqttUsername = string.Empty;
         private string _mqttPassword = string.Empty;
         private bool _mqttUseTls;
         private bool _mqttAllowUntrustedCertificates;
+
+        // RBAC API 服务属性
+        private bool _isRbacApiServiceRunning;
+        private int _rbacApiPort = 8890;
+
+        // InfluxDB 服务属性
+        private bool _isInfluxDbServiceRunning;
+        private string _influxDbUrl = "http://localhost:8086";
+        private string _influxDbToken = string.Empty;
+        private string _influxDbOrganization = string.Empty;
+        private string _influxDbBucket = "plc_data";
+        private int _influxDbWriteInterval = 30;
+        private long _influxDbWrittenPoints;
+
+        // 显示模式属性
+        private string _displayMode = "默认";
+        private double _globalFontSize = 13.0;
 
         // 项目管理属性
         private ProjectItem? _selectedProject;
@@ -102,18 +135,23 @@ namespace PlcCommunication.App.ViewModels
             Projects = new ObservableCollection<ProjectItem>();
             PlcConnections = new ObservableCollection<PlcConnectionItem>();
             Variables = new ObservableCollection<Variable>();
+            Variables.CollectionChanged += (_, _) => BuildVariableIndex();
 
             // 项目命令
             AddProjectCommand = new RelayCommand(ExecuteAddProject, CanExecuteAddProject);
             DeleteProjectCommand = new RelayCommand(ExecuteDeleteProject, CanExecuteDeleteProject);
             ToggleProjectForwardCommand = new RelayCommand(ExecuteToggleProjectForward, CanExecuteToggleProjectForward);
 
-            AddPlcCommand = new RelayCommand(ExecuteAddPlc, CanExecuteAddPlc);
+            AddPlcCommand = new RelayCommand(ExecuteAddOrSavePlc, CanExecuteAddPlc);
+            EditPlcCommand = new RelayCommand(ExecuteEditPlc, () => UserSession.Current.CanConfigWrite && SelectedPlc != null);
+            CancelEditPlcCommand = new RelayCommand(ExecuteCancelEditPlc, () => _isEditingPlc);
             DeletePlcCommand = new RelayCommand(ExecuteDeletePlc, CanExecuteDeletePlc);
             TogglePlcEnableCommand = new RelayCommand(ExecuteTogglePlcEnable, CanExecuteTogglePlcEnable);
 
             AddVariableCommand = new RelayCommand(ExecuteAddVariable, CanExecuteAddVariable);
             DeleteVariableCommand = new RelayCommand(ExecuteDeleteVariable, CanExecuteDeleteVariable);
+            SaveVariableCommand = new RelayCommand(ExecuteSaveVariable, () => SelectedVariable != null);
+            EditVariableCommand = new RelayCommand(ExecuteEditVariable, () => SelectedVariable != null);
             ReadVariableCommand = new RelayCommand(ExecuteReadVariable, CanExecuteReadVariable);
             ReadAllVariablesCommand = new RelayCommand(ExecuteReadAllVariables, CanExecuteReadAllVariables);
             WriteVariableCommand = new RelayCommand(ExecuteWriteVariable, CanExecuteWriteVariable);
@@ -133,11 +171,37 @@ namespace PlcCommunication.App.ViewModels
             StartMqttServiceCommand = new RelayCommand(ExecuteStartMqttService, CanExecuteStartMqttService);
             StopMqttServiceCommand = new RelayCommand(ExecuteStopMqttService, CanExecuteStopMqttService);
 
+            // InfluxDB 服务命令
+            StartInfluxDbServiceCommand = new RelayCommand(ExecuteStartInfluxDbService, () => UserSession.Current.CanConfigWrite && !IsInfluxDbServiceRunning);
+            StopInfluxDbServiceCommand = new RelayCommand(ExecuteStopInfluxDbService, () => UserSession.Current.CanConfigWrite && IsInfluxDbServiceRunning);
+
+            // RBAC API 服务命令
+            var handler = new RbacRequestHandler();
+            _rbacApiService = new RbacApiService(handler);
+            StartRbacApiServiceCommand = new RelayCommand(ExecuteStartRbacApiService, () => UserSession.Current.CanConfigWrite && !IsRbacApiServiceRunning);
+            StopRbacApiServiceCommand = new RelayCommand(ExecuteStopRbacApiService, () => UserSession.Current.CanConfigWrite && IsRbacApiServiceRunning);
+
             // OPC UA 节点浏览命令
             BrowseOpcUaNodesCommand = new RelayCommand(ExecuteBrowseOpcUaNodes, CanExecuteBrowseOpcUaNodes);
 
             // WinCC 命令初始化
             InitializeWinccCommands();
+
+            // 设置 PLC 变量过滤器
+            CollectionViewSource.GetDefaultView(Variables).Filter = obj =>
+            {
+                if (string.IsNullOrWhiteSpace(_variableFilterText))
+                    return true;
+                if (obj is Variable v)
+                {
+                    if (v.VariableName?.Contains(_variableFilterText, StringComparison.OrdinalIgnoreCase) == true)
+                        return true;
+                    if (v.VariableAddress?.Contains(_variableFilterText, StringComparison.OrdinalIgnoreCase) == true)
+                        return true;
+                    return v.Remark?.Contains(_variableFilterText, StringComparison.OrdinalIgnoreCase) ?? false;
+                }
+                return true;
+            };
 
             // 设置EPPlus许可证（非商业用途）
             ExcelPackage.LicenseContext = OfficeOpenXml.LicenseContext.NonCommercial;
@@ -147,19 +211,41 @@ namespace PlcCommunication.App.ViewModels
             _forwardService.ClientConnected += (s, clientId) => UpdateUI(() => ForwardClientCount = _forwardService.ClientCount);
             _forwardService.ClientDisconnected += (s, clientId) => UpdateUI(() => ForwardClientCount = _forwardService.ClientCount);
             _forwardService.WriteRequested += OnWriteRequested;
+            _forwardService.Stopped += (s, e) => UpdateUI(() => IsForwardServiceRunning = false);
 
             // 注册 WebSocket 转发服务事件
             _wsForwardService.StatusChanged += (s, msg) => UpdateUI(() => StatusMessage = msg);
             _wsForwardService.ClientConnected += (s, clientId) => UpdateUI(() => WsForwardClientCount = _wsForwardService.ClientCount);
             _wsForwardService.ClientDisconnected += (s, clientId) => UpdateUI(() => WsForwardClientCount = _wsForwardService.ClientCount);
             _wsForwardService.WriteRequested += OnWriteRequested;
+            _wsForwardService.Stopped += (s, e) => UpdateUI(() => IsWsForwardServiceRunning = false);
 
-            // 注册 MQTT 转发服务事件
+            // 注册 MQTT 客户端转发服务事件
             _mqttForwardService.StatusChanged += (s, msg) => UpdateUI(() => StatusMessage = msg);
             _mqttForwardService.ErrorOccurred += (s, msg) => UpdateUI(() => StatusMessage = $"MQTT 错误: {msg}");
             _mqttForwardService.Connected += (s, e) => UpdateUI(() => IsMqttConnected = true);
             _mqttForwardService.Disconnected += (s, e) => UpdateUI(() => IsMqttConnected = false);
             _mqttForwardService.WriteRequested += OnWriteRequested;
+
+            // 注册 MQTT Broker 服务事件
+            _mqttBrokerService.StatusChanged += (s, msg) => UpdateUI(() => StatusMessage = msg);
+            _mqttBrokerService.ErrorOccurred += (s, msg) => UpdateUI(() => StatusMessage = $"MQTT Broker 错误: {msg}");
+            _mqttBrokerService.ClientConnected += (s, clientId) => UpdateUI(() => MqttClientCount = _mqttBrokerService.ConnectedClientCount);
+            _mqttBrokerService.ClientDisconnected += (s, clientId) => UpdateUI(() => MqttClientCount = _mqttBrokerService.ConnectedClientCount);
+            _mqttBrokerService.WriteRequested += OnWriteRequested;
+
+            // 注册 RBAC API 服务事件
+            _rbacApiService.StatusChanged += (s, msg) => UpdateUI(() => StatusMessage = msg);
+            _rbacApiService.ErrorOccurred += (s, msg) => UpdateUI(() => StatusMessage = $"RBAC API 错误: {msg}");
+            _rbacApiService.Stopped += (s, e) => UpdateUI(() => IsRbacApiServiceRunning = false);
+
+            // 注册 InfluxDB 服务事件
+            _influxDbService.StatusChanged += (s, msg) => UpdateUI(() =>
+            {
+                StatusMessage = msg;
+                InfluxDbWrittenPoints = _influxDbService.WrittenPointCount;
+            });
+            _influxDbService.ErrorOccurred += (s, msg) => UpdateUI(() => StatusMessage = $"InfluxDB 错误: {msg}");
 
             // 从数据库加载项目
             LoadProjectsFromDb();
@@ -169,6 +255,55 @@ namespace PlcCommunication.App.ViewModels
 
             // 启动已启用的WinCC设备连接
             StartEnabledWinccDevices();
+
+            // 加载操作员消息设备列表
+            LoadOperatorMsgDevices();
+
+            // 如果操作员消息转发已启用，启动转发
+            if (IsOperatorMsgForwardEnabled)
+            {
+                StartOperatorMsgForward();
+            }
+
+            // 默认启动 TCP 转发服务
+            try
+            {
+                ExecuteStartForwardService();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"自动启动 TCP 转发服务失败: {ex.Message}");
+            }
+
+            // 默认启动 WebSocket 转发服务
+            try
+            {
+                ExecuteStartWsForwardService();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"自动启动 WebSocket 服务失败: {ex.Message}");
+            }
+
+            // 默认启动 MQTT 转发服务
+            try
+            {
+                ExecuteStartMqttService();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"自动启动 MQTT 服务失败: {ex.Message}");
+            }
+
+            // 默认启动 RBAC API 服务
+            try
+            {
+                ExecuteStartRbacApiService();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"自动启动 RBAC API 服务失败: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -262,6 +397,11 @@ namespace PlcCommunication.App.ViewModels
                 LoadPlcConnectionsForProject();
                 if (value != null)
                     LoadWinccDevicesForProject(value.Id);
+                else
+                {
+                    WinccDevices.Clear();
+                    WinccVariables.Clear();
+                }
             }
         }
 
@@ -294,6 +434,7 @@ namespace PlcCommunication.App.ViewModels
                 Port = value switch
                 {
                     ProtocolType.S7 => 102,
+                    ProtocolType.S7COMM => 102,
                     ProtocolType.ModbusTcp => 502,
                     ProtocolType.OpcUa => 4840,
                     _ => 102
@@ -329,6 +470,28 @@ namespace PlcCommunication.App.ViewModels
         {
             get => _slaveAddress;
             set { _slaveAddress = value; OnPropertyChanged(); }
+        }
+
+        public int S7CommPlusPoolSize
+        {
+            get => _s7CommPlusPoolSize;
+            set
+            {
+                _s7CommPlusPoolSize = Math.Clamp(value <= 0 ? 4 : value, 1, 32);
+                OnPropertyChanged();
+            }
+        }
+
+        public string S7CommUserName
+        {
+            get => _s7CommUserName;
+            set { _s7CommUserName = value; OnPropertyChanged(); }
+        }
+
+        public string S7CommPassword
+        {
+            get => _s7CommPassword;
+            set { _s7CommPassword = value; OnPropertyChanged(); }
         }
 
         // OPC UA 属性
@@ -440,6 +603,26 @@ namespace PlcCommunication.App.ViewModels
             set { _variableRemark = value; OnPropertyChanged(); }
         }
 
+        public string VariableFilterText
+        {
+            get => _variableFilterText;
+            set
+            {
+                _variableFilterText = value;
+                OnPropertyChanged();
+                CollectionViewSource.GetDefaultView(Variables).Refresh();
+            }
+        }
+
+        public bool IsEditingPlc
+        {
+            get => _isEditingPlc;
+            set { _isEditingPlc = value; OnPropertyChanged(); OnPropertyChanged(nameof(PlcFormHeader)); OnPropertyChanged(nameof(PlcFormButtonText)); }
+        }
+
+        public string PlcFormHeader => _isEditingPlc ? "编辑PLC站点" : "添加PLC站点";
+        public string PlcFormButtonText => _isEditingPlc ? "保存修改" : "添加站点";
+
         // 数据转发服务属性
         public bool IsForwardServiceRunning
         {
@@ -484,6 +667,19 @@ namespace PlcCommunication.App.ViewModels
             set { _wsForwardClientCount = value; OnPropertyChanged(); }
         }
 
+        // RBAC 认证属性
+        public bool TcpUseAuthentication
+        {
+            get => _tcpUseAuthentication;
+            set { _tcpUseAuthentication = value; OnPropertyChanged(); }
+        }
+
+        public bool WsUseAuthentication
+        {
+            get => _wsUseAuthentication;
+            set { _wsUseAuthentication = value; OnPropertyChanged(); }
+        }
+
         // MQTT 转发服务属性
         public bool IsMqttServiceRunning
         {
@@ -513,6 +709,12 @@ namespace PlcCommunication.App.ViewModels
         {
             get => _mqttUseAuthentication;
             set { _mqttUseAuthentication = value; OnPropertyChanged(); }
+        }
+
+        public int MqttClientCount
+        {
+            get => _mqttClientCount;
+            set { _mqttClientCount = value; OnPropertyChanged(); }
         }
 
         public string MqttUsername
@@ -555,15 +757,98 @@ namespace PlcCommunication.App.ViewModels
             set { _mqttAllowUntrustedCertificates = value; OnPropertyChanged(); }
         }
 
+        // RBAC API 服务属性
+        public bool IsRbacApiServiceRunning
+        {
+            get => _isRbacApiServiceRunning;
+            set { _isRbacApiServiceRunning = value; OnPropertyChanged(); }
+        }
+
+        public int RbacApiPort
+        {
+            get => _rbacApiPort;
+            set { _rbacApiPort = value; OnPropertyChanged(); }
+        }
+
+        // InfluxDB 服务属性
+        public bool IsInfluxDbServiceRunning
+        {
+            get => _isInfluxDbServiceRunning;
+            set { _isInfluxDbServiceRunning = value; OnPropertyChanged(); }
+        }
+
+        public string InfluxDbUrl
+        {
+            get => _influxDbUrl;
+            set { _influxDbUrl = value; OnPropertyChanged(); }
+        }
+
+        public string InfluxDbToken
+        {
+            get => _influxDbToken;
+            set { _influxDbToken = value; OnPropertyChanged(); }
+        }
+
+        public string InfluxDbOrganization
+        {
+            get => _influxDbOrganization;
+            set { _influxDbOrganization = value; OnPropertyChanged(); }
+        }
+
+        public string InfluxDbBucket
+        {
+            get => _influxDbBucket;
+            set { _influxDbBucket = value; OnPropertyChanged(); }
+        }
+
+        public int InfluxDbWriteInterval
+        {
+            get => _influxDbWriteInterval;
+            set { _influxDbWriteInterval = value; OnPropertyChanged(); }
+        }
+
+        public long InfluxDbWrittenPoints
+        {
+            get => _influxDbWrittenPoints;
+            set { _influxDbWrittenPoints = value; OnPropertyChanged(); }
+        }
+
+        // 显示模式属性
+        public string[] DisplayModes { get; } = new[] { "默认", "1024x768" };
+
+        public string DisplayMode
+        {
+            get => _displayMode;
+            set
+            {
+                if (_displayMode != value)
+                {
+                    _displayMode = value;
+                    OnPropertyChanged();
+                    ApplyDisplayMode(value);
+                }
+            }
+        }
+
+        public double GlobalFontSize
+        {
+            get => _globalFontSize;
+            set { _globalFontSize = value; OnPropertyChanged(); }
+        }
+
         #endregion
 
         #region Commands
 
         public ICommand AddPlcCommand { get; }
+        public ICommand EditPlcCommand { get; }
+        public ICommand CancelEditPlcCommand { get; }
         public ICommand DeletePlcCommand { get; }
         public ICommand TogglePlcEnableCommand { get; }
         public ICommand AddVariableCommand { get; }
         public ICommand DeleteVariableCommand { get; }
+        public ICommand SaveVariableCommand { get; }
+        public ICommand EditVariableCommand { get; }
         public ICommand ReadVariableCommand { get; }
         public ICommand ReadAllVariablesCommand { get; }
         public ICommand WriteVariableCommand { get; }
@@ -582,6 +867,14 @@ namespace PlcCommunication.App.ViewModels
         // MQTT 转发服务命令
         public ICommand StartMqttServiceCommand { get; }
         public ICommand StopMqttServiceCommand { get; }
+
+        // InfluxDB 服务命令
+        public ICommand StartInfluxDbServiceCommand { get; }
+        public ICommand StopInfluxDbServiceCommand { get; }
+
+        // RBAC API 服务命令
+        public ICommand StartRbacApiServiceCommand { get; }
+        public ICommand StopRbacApiServiceCommand { get; }
 
         // 项目管理命令
         public ICommand AddProjectCommand { get; }
@@ -650,7 +943,14 @@ namespace PlcCommunication.App.ViewModels
                         StopPlcCommunication(plc.StationName);
                     }
 
-                    // 从数据库删除
+                    // 断开并清理该项目下所有WinCC设备连接
+                    var winccDevices = _dbContext.GetWinccDeviceConfigsByProjectId(SelectedProject.Id);
+                    foreach (var device in winccDevices)
+                    {
+                        DisconnectWinccDevice(device.Id);
+                    }
+
+                    // 从数据库删除（包括WinCC设备配置和变量）
                     _dbContext.DeleteProject(SelectedProject.Id);
 
                     var name = SelectedProject.ProjectName;
@@ -695,6 +995,7 @@ namespace PlcCommunication.App.ViewModels
 
         private bool CanExecuteAddPlc()
         {
+            if (!UserSession.Current.CanConfigWrite) return false;
             if (SelectedProject == null || string.IsNullOrWhiteSpace(StationName))
                 return false;
 
@@ -705,8 +1006,14 @@ namespace PlcCommunication.App.ViewModels
                 return !string.IsNullOrWhiteSpace(IpAddress);
         }
 
-        private void ExecuteAddPlc()
+        private void ExecuteAddOrSavePlc()
         {
+            if (_isEditingPlc)
+            {
+                ExecuteSavePlc();
+                return;
+            }
+
             if (SelectedProject == null)
             {
                 MessageBox.Show("请先选择一个项目！", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -721,7 +1028,6 @@ namespace PlcCommunication.App.ViewModels
 
             try
             {
-                // 创建实体并保存到数据库
                 var plcConnection = new PlcConnection
                 {
                     StationName = StationName,
@@ -732,14 +1038,15 @@ namespace PlcCommunication.App.ViewModels
                     Port = Port,
                     CpuType = CpuType,
                     SlaveAddress = SlaveAddress,
-                    // OPC UA 相关字段
+                    S7CommPlusPoolSize = S7CommPlusPoolSize,
+                    S7CommUserName = S7CommUserName,
+                    S7CommPassword = S7CommPassword,
                     EndpointUrl = EndpointUrl,
                     SecurityPolicy = SecurityPolicy,
                     SecurityMode = SecurityMode,
                     AuthType = AuthType,
                     OpcUserName = OpcUserName,
                     OpcPassword = OpcPassword,
-                    // OPC UA 订阅配置
                     OpcUaCollectionMode = OpcUaCollectionMode,
                     SubscriptionPublishingInterval = SubscriptionPublishingInterval,
                     SubscriptionSamplingInterval = SubscriptionSamplingInterval,
@@ -750,33 +1057,9 @@ namespace PlcCommunication.App.ViewModels
                 int id = _dbContext.AddPlcConnection(plcConnection);
                 plcConnection.Id = id;
 
-                // 添加到UI列表
                 PlcConnections.Add(plcConnection.ToItem());
-                var protocolName = Protocol switch
-                {
-                    ProtocolType.S7 => "S7",
-                    ProtocolType.ModbusTcp => "Modbus",
-                    ProtocolType.OpcUa => "OPC UA",
-                    _ => "未知"
-                };
-                StatusMessage = $"已添加{protocolName}站点: {StationName}";
-
-                // 清空输入
-                StationName = string.Empty;
-                IpAddress = string.Empty;
-                Rack = 0;
-                Slot = 1;
-                SlaveAddress = 1;
-                EndpointUrl = "opc.tcp://localhost:4840";
-                SecurityPolicy = OpcUaSecurityPolicy.None;
-                SecurityMode = OpcUaSecurityMode.None;
-                AuthType = OpcUaAuthType.Anonymous;
-                OpcUserName = string.Empty;
-                OpcPassword = string.Empty;
-                OpcUaCollectionMode = OpcUaCollectionMode.Polling;
-                SubscriptionPublishingInterval = 1000;
-                SubscriptionSamplingInterval = -1;
-                SubscriptionDeadbandValue = 0;
+                StatusMessage = $"已添加站点: {StationName}";
+                ClearPlcForm();
             }
             catch (Exception ex)
             {
@@ -784,7 +1067,133 @@ namespace PlcCommunication.App.ViewModels
             }
         }
 
-        private bool CanExecuteDeletePlc() => SelectedPlc != null;
+        private void ExecuteEditPlc()
+        {
+            if (SelectedPlc == null) return;
+
+            _editingPlcId = SelectedPlc.Id;
+            StationName = SelectedPlc.StationName;
+            IpAddress = SelectedPlc.IpAddress;
+            Protocol = SelectedPlc.Protocol;
+            Rack = SelectedPlc.Rack;
+            Slot = SelectedPlc.Slot;
+            Port = SelectedPlc.Port;
+            CpuType = SelectedPlc.CpuType;
+            SlaveAddress = SelectedPlc.SlaveAddress;
+            S7CommPlusPoolSize = SelectedPlc.S7CommPlusPoolSize;
+            S7CommUserName = SelectedPlc.S7CommUserName
+                ?? (SelectedPlc.Protocol == ProtocolType.S7COMM ? SelectedPlc.OpcUserName : null)
+                ?? string.Empty;
+            S7CommPassword = SelectedPlc.S7CommPassword
+                ?? (SelectedPlc.Protocol == ProtocolType.S7COMM ? SelectedPlc.OpcPassword : null)
+                ?? string.Empty;
+            EndpointUrl = SelectedPlc.EndpointUrl ?? "opc.tcp://localhost:4840";
+            SecurityPolicy = SelectedPlc.SecurityPolicy;
+            SecurityMode = SelectedPlc.SecurityMode;
+            AuthType = SelectedPlc.AuthType;
+            OpcUserName = SelectedPlc.OpcUserName ?? string.Empty;
+            OpcPassword = SelectedPlc.OpcPassword ?? string.Empty;
+            OpcUaCollectionMode = SelectedPlc.OpcUaCollectionMode;
+            SubscriptionPublishingInterval = SelectedPlc.SubscriptionPublishingInterval;
+            SubscriptionSamplingInterval = SelectedPlc.SubscriptionSamplingInterval;
+            SubscriptionDeadbandValue = SelectedPlc.SubscriptionDeadbandValue;
+            IsEditingPlc = true;
+        }
+
+        private void ExecuteSavePlc()
+        {
+            var item = PlcConnections.FirstOrDefault(p => p.Id == _editingPlcId);
+            if (item == null) return;
+
+            // 检查站点名是否与其他站点冲突
+            if (PlcConnections.Any(p => p.Id != _editingPlcId && p.StationName == StationName))
+            {
+                MessageBox.Show("站点名已存在！", "错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            try
+            {
+                var oldStationName = item.StationName;
+
+                // 更新 UI 模型
+                item.StationName = StationName;
+                item.IpAddress = IpAddress;
+                item.Protocol = Protocol;
+                item.Rack = Rack;
+                item.Slot = Slot;
+                item.Port = Port;
+                item.CpuType = CpuType;
+                item.SlaveAddress = SlaveAddress;
+                item.S7CommPlusPoolSize = S7CommPlusPoolSize;
+                item.S7CommUserName = S7CommUserName;
+                item.S7CommPassword = S7CommPassword;
+                item.EndpointUrl = EndpointUrl;
+                item.SecurityPolicy = SecurityPolicy;
+                item.SecurityMode = SecurityMode;
+                item.AuthType = AuthType;
+                item.OpcUserName = OpcUserName;
+                item.OpcPassword = OpcPassword;
+                item.OpcUaCollectionMode = OpcUaCollectionMode;
+                item.SubscriptionPublishingInterval = SubscriptionPublishingInterval;
+                item.SubscriptionSamplingInterval = SubscriptionSamplingInterval;
+                item.SubscriptionDeadbandValue = SubscriptionDeadbandValue;
+
+                // 保存到数据库
+                var entity = item.ToEntity();
+                entity.UpdateTime = DateTime.Now;
+                _dbContext.UpdatePlcConnection(entity);
+
+                // 如果站点名变了，更新变量的 PlcStationName
+                if (oldStationName != StationName)
+                {
+                    var variables = _dbContext.GetVariablesByStationName(oldStationName);
+                    foreach (var v in variables)
+                    {
+                        v.PlcStationName = StationName;
+                        _dbContext.UpdateVariable(v);
+                    }
+                }
+
+                StatusMessage = $"已保存站点修改: {StationName}";
+                IsEditingPlc = false;
+                ClearPlcForm();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"保存修改失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void ExecuteCancelEditPlc()
+        {
+            IsEditingPlc = false;
+            ClearPlcForm();
+        }
+
+        private void ClearPlcForm()
+        {
+            StationName = string.Empty;
+            IpAddress = string.Empty;
+            Rack = 0;
+            Slot = 1;
+            SlaveAddress = 1;
+            S7CommPlusPoolSize = 4;
+            S7CommUserName = string.Empty;
+            S7CommPassword = string.Empty;
+            EndpointUrl = "opc.tcp://localhost:4840";
+            SecurityPolicy = OpcUaSecurityPolicy.None;
+            SecurityMode = OpcUaSecurityMode.None;
+            AuthType = OpcUaAuthType.Anonymous;
+            OpcUserName = string.Empty;
+            OpcPassword = string.Empty;
+            OpcUaCollectionMode = OpcUaCollectionMode.Polling;
+            SubscriptionPublishingInterval = 1000;
+            SubscriptionSamplingInterval = -1;
+            SubscriptionDeadbandValue = 0;
+        }
+
+        private bool CanExecuteDeletePlc() => UserSession.Current.CanConfigWrite && SelectedPlc != null;
 
         private void ExecuteDeletePlc()
         {
@@ -873,6 +1282,10 @@ namespace PlcCommunication.App.ViewModels
                 case ProtocolType.S7:
                     var s7Config = plcItem.ToS7Config();
                     client = new S7Client(s7Config);
+                    break;
+                case ProtocolType.S7COMM:
+                    var s7CommConfig = plcItem.ToS7CommConfig();
+                    client = new S7CommPlusClient(s7CommConfig);
                     break;
                 case ProtocolType.ModbusTcp:
                     var modbusConfig = plcItem.ToModbusConfig();
@@ -1078,6 +1491,16 @@ namespace PlcCommunication.App.ViewModels
                 {
                     _mqttForwardService.PushData(variableDataList);
                 }
+                if (_mqttBrokerService.IsRunning)
+                {
+                    _mqttBrokerService.PushData(variableDataList);
+                }
+
+                // 推送到 InfluxDB 服务
+                if (_influxDbService.IsRunning)
+                {
+                    _influxDbService.PushData(variableDataList);
+                }
             }
             catch (Exception ex)
             {
@@ -1249,7 +1672,7 @@ namespace PlcCommunication.App.ViewModels
             }
         }
 
-        private bool CanExecuteAddVariable() => SelectedPlc != null && !string.IsNullOrWhiteSpace(VariableName) && !string.IsNullOrWhiteSpace(VariableAddress);
+        private bool CanExecuteAddVariable() => UserSession.Current.CanConfigWrite && SelectedPlc != null && !string.IsNullOrWhiteSpace(VariableName) && !string.IsNullOrWhiteSpace(VariableAddress);
 
         private void ExecuteAddVariable()
         {
@@ -1284,7 +1707,7 @@ namespace PlcCommunication.App.ViewModels
             }
         }
 
-        private bool CanExecuteDeleteVariable() => SelectedVariable != null;
+        private bool CanExecuteDeleteVariable() => UserSession.Current.CanConfigWrite && SelectedVariable != null;
 
         private void ExecuteDeleteVariable()
         {
@@ -1301,6 +1724,46 @@ namespace PlcCommunication.App.ViewModels
             catch (Exception ex)
             {
                 MessageBox.Show($"删除变量失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void ExecuteSaveVariable()
+        {
+            if (SelectedVariable == null) return;
+
+            try
+            {
+                SelectedVariable.UpdateTime = DateTime.Now;
+                _dbContext.UpdateVariable(SelectedVariable);
+                StatusMessage = $"已保存变量修改: {SelectedVariable.VariableName}";
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"保存变量失败: {ex.Message}";
+            }
+        }
+
+        private void ExecuteEditVariable()
+        {
+            if (SelectedVariable == null) return;
+
+            var dialog = new EditVariableDialog(SelectedVariable)
+            {
+                Owner = Application.Current.MainWindow
+            };
+
+            if (dialog.ShowDialog() == true)
+            {
+                try
+                {
+                    SelectedVariable.UpdateTime = DateTime.Now;
+                    _dbContext.UpdateVariable(SelectedVariable);
+                    StatusMessage = $"已保存变量修改: {SelectedVariable.VariableName}";
+                }
+                catch (Exception ex)
+                {
+                    StatusMessage = $"保存变量失败: {ex.Message}";
+                }
             }
         }
 
@@ -1435,7 +1898,7 @@ namespace PlcCommunication.App.ViewModels
             }
         }
 
-        private bool CanExecuteWriteVariable() => SelectedVariable != null && SelectedPlc?.IsConnected == true;
+        private bool CanExecuteWriteVariable() => UserSession.Current.CanPlcWrite && SelectedVariable != null && SelectedPlc?.IsConnected == true;
 
         private async void ExecuteWriteVariable()
         {
@@ -1489,7 +1952,7 @@ namespace PlcCommunication.App.ViewModels
             }
         }
 
-        private bool CanExecuteWriteAllVariables() => Variables.Count > 0 && SelectedPlc?.IsConnected == true;
+        private bool CanExecuteWriteAllVariables() => UserSession.Current.CanPlcWrite && Variables.Count > 0 && SelectedPlc?.IsConnected == true;
 
         private async void ExecuteWriteAllVariables()
         {
@@ -1571,27 +2034,33 @@ namespace PlcCommunication.App.ViewModels
         /// </summary>
         private async void OnWriteRequested(object? sender, WriteRequestEventArgs e)
         {
+            var request = e.Request;
+            string source = GetWriteSource(sender);
+
             try
             {
-                var request = e.Request;
-
                 // 查找对应的 PLC 客户端
                 if (!_plcClients.TryGetValue(request.StationName, out var client))
                 {
-                    e.ResultSource.SetResult((false, $"PLC站点 '{request.StationName}' 未连接"));
+                    // PLC 未找到，尝试 WinCC 设备
+                    await TryWriteWinccDevice(sender, e, source);
                     return;
                 }
 
                 if (!client.IsConnected)
                 {
-                    e.ResultSource.SetResult((false, $"PLC站点 '{request.StationName}' 已断开连接"));
+                    var msg = $"PLC站点 '{request.StationName}' 已断开连接";
+                    e.ResultSource.SetResult((false, msg));
+                    LogRemoteWrite(source, e.ClientId, request, false, msg);
                     return;
                 }
 
                 // 解析数据类型
                 if (!Enum.TryParse<PlcDataType>(request.DataType, true, out var dataType))
                 {
-                    e.ResultSource.SetResult((false, $"不支持的数据类型: {request.DataType}"));
+                    var msg = $"不支持的数据类型: {request.DataType}";
+                    e.ResultSource.SetResult((false, msg));
+                    LogRemoteWrite(source, e.ClientId, request, false, msg);
                     return;
                 }
 
@@ -1621,20 +2090,125 @@ namespace PlcCommunication.App.ViewModels
                         await client.WriteRealAsync(request.Address, Convert.ToSingle(value));
                         break;
                     default:
-                        e.ResultSource.SetResult((false, $"不支持写入的数据类型: {dataType}"));
+                        var errMsg = $"不支持写入的数据类型: {dataType}";
+                        e.ResultSource.SetResult((false, errMsg));
+                        LogRemoteWrite(source, e.ClientId, request, false, errMsg);
                         return;
                 }
 
                 UpdateUI(() => StatusMessage = $"远程写入成功: {request.StationName}/{request.Address} = {value}");
                 e.ResultSource.SetResult((true, "写入成功"));
+                LogRemoteWrite(source, e.ClientId, request, true, "写入成功");
             }
             catch (Exception ex)
             {
-                e.ResultSource.SetResult((false, $"写入失败: {ex.Message}"));
+                var msg = $"写入失败: {ex.Message}";
+                e.ResultSource.SetResult((false, msg));
+                LogRemoteWrite(source, e.ClientId, request, false, msg);
             }
         }
 
-        private bool CanExecuteImportVariables() => SelectedPlc != null;
+        private string GetWriteSource(object? sender)
+        {
+            if (sender is DataForwardService) return "TCP";
+            if (sender is WebSocketForwardService) return "WebSocket";
+            if (sender is MqttForwardService) return "MQTT";
+            if (sender is MqttBrokerService) return "MQTT";
+            return "Unknown";
+        }
+
+        private void LogRemoteWrite(string source, string clientId, WriteRequest request, bool isSuccess, string resultMessage)
+        {
+            var variableName = !string.IsNullOrEmpty(request.VariableName) ? request.VariableName : request.Address;
+            var log = new WriteLogData
+            {
+                Source = source,
+                ClientId = clientId,
+                StationName = request.StationName,
+                VariableName = variableName,
+                DataType = request.DataType,
+                WriteValue = request.Value?.ToString(),
+                IsSuccess = isSuccess,
+                ResultMessage = resultMessage,
+                RequestId = request.RequestId,
+                Timestamp = DateTime.Now
+            };
+
+            try
+            {
+                _dbContext.AddRemoteWriteLog(new RemoteWriteLog
+                {
+                    Source = source,
+                    ClientId = clientId,
+                    StationName = request.StationName,
+                    VariableName = variableName,
+                    DataType = request.DataType,
+                    WriteValue = request.Value?.ToString(),
+                    IsSuccess = isSuccess,
+                    ResultMessage = resultMessage,
+                    RequestId = request.RequestId,
+                    CreateTime = DateTime.Now
+                });
+            }
+            catch { }
+
+            try
+            {
+                if (_forwardService.IsRunning)
+                    _forwardService.PushWriteLog(log);
+                if (_wsForwardService.IsRunning)
+                    _wsForwardService.PushWriteLog(log);
+                if (_mqttBrokerService.IsRunning)
+                    _mqttBrokerService.PushWriteLog(log);
+            }
+            catch { }
+        }
+
+        private async Task TryWriteWinccDevice(object? sender, WriteRequestEventArgs e, string source)
+        {
+            var request = e.Request;
+            var winccDevice = WinccDevices.FirstOrDefault(d => d.DeviceName == request.StationName);
+            WinccGrpcClient? winccClient = (winccDevice != null && _winccClients.TryGetValue(winccDevice.Id, out var wc)) ? wc : null;
+
+            if (winccClient != null)
+            {
+                if (!winccClient.IsConnected)
+                {
+                    var msg = $"WinCC 设备 '{request.StationName}' 已断开连接";
+                    e.ResultSource.SetResult((false, msg));
+                    LogRemoteWrite(source, e.ClientId, request, false, msg);
+                    return;
+                }
+
+                string tagName = request.VariableName;
+                object? writeValue = ConvertWinccWriteValue(request.Value?.ToString() ?? "", request.DataType);
+                if (writeValue == null)
+                {
+                    var msg = $"值格式错误，无法转换为 {request.DataType} 类型";
+                    e.ResultSource.SetResult((false, msg));
+                    LogRemoteWrite(source, e.ClientId, request, false, msg);
+                }
+                else if (await winccClient.WriteTagAsync(tagName, writeValue))
+                {
+                    UpdateUI(() => StatusMessage = $"远程写入成功: {request.StationName}/{tagName} = {writeValue}");
+                    e.ResultSource.SetResult((true, "写入请求已发送"));
+                    LogRemoteWrite(source, e.ClientId, request, true, "写入请求已发送");
+                }
+                else
+                {
+                    e.ResultSource.SetResult((false, "发送 WinCC 写入请求失败"));
+                    LogRemoteWrite(source, e.ClientId, request, false, "发送 WinCC 写入请求失败");
+                }
+            }
+            else
+            {
+                var msg = $"站点 '{request.StationName}' 未连接（PLC 和 WinCC 均未找到）";
+                e.ResultSource.SetResult((false, msg));
+                LogRemoteWrite(source, e.ClientId, request, false, msg);
+            }
+        }
+
+        private bool CanExecuteImportVariables() => UserSession.Current.CanConfigWrite && SelectedPlc != null;
 
         private void ExecuteImportVariables()
         {
@@ -1666,9 +2240,9 @@ namespace PlcCommunication.App.ViewModels
                 }
 
                 int importedCount = 0;
-                int skippedCount = 0;
-                // 获取现有变量名列表用于检查重复
-                var existingNames = Variables.Select(v => v.VariableName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                int overwrittenCount = 0;
+                // 获取现有变量名到变量的映射用于检查重复
+                var existingVariables = Variables.ToDictionary(v => v.VariableName, v => v, StringComparer.OrdinalIgnoreCase);
 
                 for (int row = 2; row <= rowCount; row++) // 从第2行开始，第1行是表头
                 {
@@ -1680,13 +2254,6 @@ namespace PlcCommunication.App.ViewModels
                     if (string.IsNullOrEmpty(variableName) || string.IsNullOrEmpty(variableAddress))
                         continue;
 
-                    // 检查是否存在同名变量，如果存在则跳过
-                    if (existingNames.Contains(variableName))
-                    {
-                        skippedCount++;
-                        continue;
-                    }
-
                     // 解析变量类型
                     PlcDataType variableType = PlcDataType.Bit;
                     if (!string.IsNullOrEmpty(variableTypeStr) && Enum.TryParse<PlcDataType>(variableTypeStr, true, out var parsedType))
@@ -1694,25 +2261,37 @@ namespace PlcCommunication.App.ViewModels
                         variableType = parsedType;
                     }
 
-                    var variable = new Variable
+                    // 检查是否存在同名变量，如果存在则覆盖
+                    if (existingVariables.TryGetValue(variableName, out var existingVar))
                     {
-                        VariableName = variableName,
-                        VariableAddress = variableAddress,
-                        VariableType = variableType,
-                        Remark = remark ?? string.Empty,
-                        PlcStationName = SelectedPlc.StationName
-                    };
+                        existingVar.VariableAddress = variableAddress;
+                        existingVar.VariableType = variableType;
+                        existingVar.Remark = remark ?? string.Empty;
+                        _dbContext.UpdateVariable(existingVar);
+                        overwrittenCount++;
+                    }
+                    else
+                    {
+                        var variable = new Variable
+                        {
+                            VariableName = variableName,
+                            VariableAddress = variableAddress,
+                            VariableType = variableType,
+                            Remark = remark ?? string.Empty,
+                            PlcStationName = SelectedPlc.StationName
+                        };
 
-                    int id = _dbContext.AddVariable(variable);
-                    variable.Id = id;
-                    Variables.Add(variable);
-                    existingNames.Add(variableName); // 添加到已存在列表，防止Excel中有重复
-                    importedCount++;
+                        int id = _dbContext.AddVariable(variable);
+                        variable.Id = id;
+                        Variables.Add(variable);
+                        existingVariables[variableName] = variable; // 添加到已存在映射，防止Excel中有重复
+                        importedCount++;
+                    }
                 }
 
-                if (skippedCount > 0)
+                if (overwrittenCount > 0)
                 {
-                    StatusMessage = $"成功导入 {importedCount} 个变量，跳过 {skippedCount} 个同名变量";
+                    StatusMessage = $"成功导入 {importedCount} 个变量，覆盖 {overwrittenCount} 个同名变量";
                 }
                 else
                 {
@@ -1785,15 +2364,51 @@ namespace PlcCommunication.App.ViewModels
 
         #endregion
 
+        #region RBAC Configuration
+
+        private void ConfigureRbacAuth(ForwardServiceAuthConfig config)
+        {
+            config.AuthenticateClient = (string username, string password) =>
+            {
+                if (_dbContext.ValidateApiKey(password) == null)
+                {
+                    return (allowed: false, isSuperuser: false);
+                }
+                var user = _dbContext.GetRbacUserByExternalId(username);
+                if (user == null || !user.IsActive)
+                {
+                    return (allowed: false, isSuperuser: false);
+                }
+                bool isSuperuser = _dbContext.GetUserRoles(user.Id).Any(r => r.RoleName == "Administrator");
+                return (allowed: true, isSuperuser: isSuperuser);
+            };
+            config.AuthorizeAccess = (string username, string resource, bool isWrite) =>
+            {
+                string permissionCode = isWrite ? "plc:write" : "plc:read";
+                return _dbContext.CheckPermission(username, permissionCode);
+            };
+        }
+
+        #endregion
+
         #region Forward Service Operations
 
-        private bool CanExecuteStartForwardService() => !IsForwardServiceRunning;
+        private bool CanExecuteStartForwardService() => UserSession.Current.CanConfigWrite && !IsForwardServiceRunning;
 
         private void ExecuteStartForwardService()
         {
             try
             {
-                _forwardService.Start(ForwardPort);
+                var config = new TcpForwardConfig
+                {
+                    Port = ForwardPort,
+                    UseAuthentication = TcpUseAuthentication
+                };
+                if (TcpUseAuthentication)
+                {
+                    ConfigureRbacAuth(config);
+                }
+                _forwardService.Start(config);
                 IsForwardServiceRunning = true;
 
                 // 启动数据采集和转发任务
@@ -1806,7 +2421,7 @@ namespace PlcCommunication.App.ViewModels
             }
         }
 
-        private bool CanExecuteStopForwardService() => IsForwardServiceRunning;
+        private bool CanExecuteStopForwardService() => UserSession.Current.CanConfigWrite && IsForwardServiceRunning;
 
         private void ExecuteStopForwardService()
         {
@@ -1824,13 +2439,22 @@ namespace PlcCommunication.App.ViewModels
         }
 
         // WebSocket 转发服务
-        private bool CanExecuteStartWsForwardService() => !IsWsForwardServiceRunning;
+        private bool CanExecuteStartWsForwardService() => UserSession.Current.CanConfigWrite && !IsWsForwardServiceRunning;
 
         private void ExecuteStartWsForwardService()
         {
             try
             {
-                _wsForwardService.Start(WsForwardPort);
+                var config = new WebSocketForwardConfig
+                {
+                    Port = WsForwardPort,
+                    UseAuthentication = WsUseAuthentication
+                };
+                if (WsUseAuthentication)
+                {
+                    ConfigureRbacAuth(config);
+                }
+                _wsForwardService.Start(config);
                 IsWsForwardServiceRunning = true;
             }
             catch (Exception ex)
@@ -1839,7 +2463,7 @@ namespace PlcCommunication.App.ViewModels
             }
         }
 
-        private bool CanExecuteStopWsForwardService() => IsWsForwardServiceRunning;
+        private bool CanExecuteStopWsForwardService() => UserSession.Current.CanConfigWrite && IsWsForwardServiceRunning;
 
         private void ExecuteStopWsForwardService()
         {
@@ -1856,25 +2480,54 @@ namespace PlcCommunication.App.ViewModels
         }
 
         // MQTT 转发服务
-        private bool CanExecuteStartMqttService() => !IsMqttServiceRunning;
+        private bool CanExecuteStartMqttService() => UserSession.Current.CanConfigWrite && !IsMqttServiceRunning;
 
         private async void ExecuteStartMqttService()
         {
             try
             {
-                var config = new MqttConnectionConfig
+                // 如果启用了 RBAC 认证，使用嵌入式 MQTT Broker
+                if (MqttUseAuthentication)
                 {
-                    BrokerAddress = MqttBrokerAddress,
-                    BrokerPort = MqttBrokerPort,
-                    UseAuthentication = MqttUseAuthentication,
-                    Username = MqttUsername,
-                    Password = MqttPassword,
-                    UseTls = MqttUseTls,
-                    AllowUntrustedCertificates = MqttAllowUntrustedCertificates
-                };
-
-                await _mqttForwardService.StartAsync(config);
+                    var brokerConfig = new MqttBrokerConfig
+                    {
+                        Port = MqttBrokerPort,
+                        UseAuthentication = true
+                    };
+                    ConfigureRbacAuth(brokerConfig);
+                    await _mqttBrokerService.StartAsync(brokerConfig);
+                }
+                else
+                {
+                    // 未启用认证时，可选择客户端模式或 Broker 模式
+                    if (!string.IsNullOrEmpty(MqttBrokerAddress) && MqttBrokerAddress != "localhost" && MqttBrokerAddress != "127.0.0.1")
+                    {
+                        // 连接到外部 Broker（客户端模式）
+                        var config = new MqttConnectionConfig
+                        {
+                            BrokerAddress = MqttBrokerAddress,
+                            BrokerPort = MqttBrokerPort,
+                            UseAuthentication = false,
+                            Username = MqttUsername,
+                            Password = MqttPassword,
+                            UseTls = MqttUseTls,
+                            AllowUntrustedCertificates = MqttAllowUntrustedCertificates
+                        };
+                        await _mqttForwardService.StartAsync(config);
+                    }
+                    else
+                    {
+                        // 本地嵌入式 Broker 模式（无认证）
+                        var brokerConfig = new MqttBrokerConfig
+                        {
+                            Port = MqttBrokerPort,
+                            UseAuthentication = false
+                        };
+                        await _mqttBrokerService.StartAsync(brokerConfig);
+                    }
+                }
                 IsMqttServiceRunning = true;
+                IsMqttConnected = true;
             }
             catch (Exception ex)
             {
@@ -1882,21 +2535,93 @@ namespace PlcCommunication.App.ViewModels
             }
         }
 
-        private bool CanExecuteStopMqttService() => IsMqttServiceRunning;
+        private bool CanExecuteStopMqttService() => UserSession.Current.CanConfigWrite && IsMqttServiceRunning;
 
         private async void ExecuteStopMqttService()
         {
             try
             {
-                await _mqttForwardService.StopAsync();
+                if (_mqttBrokerService.IsRunning)
+                    await _mqttBrokerService.StopAsync();
+                if (_mqttForwardService.IsRunning)
+                    await _mqttForwardService.StopAsync();
                 IsMqttServiceRunning = false;
                 IsMqttConnected = false;
+                MqttClientCount = 0;
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"停止 MQTT 服务失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+
+        #region InfluxDB Service
+
+        private async void ExecuteStartInfluxDbService()
+        {
+            try
+            {
+                var config = new InfluxDbConfig
+                {
+                    Url = InfluxDbUrl,
+                    Token = InfluxDbToken,
+                    Organization = InfluxDbOrganization,
+                    Bucket = InfluxDbBucket,
+                    WriteIntervalSeconds = InfluxDbWriteInterval
+                };
+                await _influxDbService.StartAsync(config);
+                IsInfluxDbServiceRunning = true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"启动 InfluxDB 服务失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private async void ExecuteStopInfluxDbService()
+        {
+            try
+            {
+                await _influxDbService.StopAsync();
+                IsInfluxDbServiceRunning = false;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"停止 InfluxDB 服务失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        #endregion
+
+        #region RBAC API Service
+
+        private void ExecuteStartRbacApiService()
+        {
+            try
+            {
+                _rbacApiService.Start(RbacApiPort);
+                IsRbacApiServiceRunning = true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"启动 RBAC API 服务失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void ExecuteStopRbacApiService()
+        {
+            try
+            {
+                _rbacApiService.Stop();
+                IsRbacApiServiceRunning = false;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"停止 RBAC API 服务失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        #endregion
 
         /// <summary>
         /// 刷新变量缓存（如果过期）
@@ -1944,7 +2669,14 @@ namespace PlcCommunication.App.ViewModels
         /// </summary>
         private void BuildVariableIndex()
         {
-            _variableIndex = Variables.ToDictionary(v => v.Id);
+            try
+            {
+                _variableIndex = Variables.ToDictionary(v => v.Id);
+            }
+            catch
+            {
+                // Variables 集合可能在迭代中被修改，忽略此次构建
+            }
         }
 
         /// <summary>
@@ -1963,9 +2695,6 @@ namespace PlcCommunication.App.ViewModels
         /// </summary>
         private async Task ForwardDataLoopAsync(CancellationToken cancellationToken)
         {
-            // 构建变量索引
-            UpdateUI(() => BuildVariableIndex());
-
             while (!cancellationToken.IsCancellationRequested)
             {
                 var stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -2072,17 +2801,32 @@ namespace PlcCommunication.App.ViewModels
                         });
                     }
 
-                    // 推送数据到转发服务
+                    // 推送数据到转发服务（每个服务独立 try-catch，单个服务异常不影响其他服务）
                     if (allVariableData.Count > 0)
                     {
-                        _forwardService.PushData(allVariableData);
-                        _wsForwardService.PushData(allVariableData);
+                        try { _forwardService.PushData(allVariableData); } catch { }
+                        try { _wsForwardService.PushData(allVariableData); } catch { }
 
-                        // 推送到 MQTT 服务
-                        if (_mqttForwardService.IsConnected)
+                        try
                         {
-                            _mqttForwardService.PushData(allVariableData);
+                            if (_mqttForwardService.IsConnected)
+                                _mqttForwardService.PushData(allVariableData);
                         }
+                        catch { }
+
+                        try
+                        {
+                            if (_mqttBrokerService.IsRunning)
+                                _mqttBrokerService.PushData(allVariableData);
+                        }
+                        catch { }
+
+                        try
+                        {
+                            if (_influxDbService.IsRunning)
+                                _influxDbService.PushData(allVariableData);
+                        }
+                        catch { }
                     }
 
                     // 记录采集耗时
@@ -2110,6 +2854,36 @@ namespace PlcCommunication.App.ViewModels
 
         #endregion
 
+        private void ApplyDisplayMode(string mode)
+        {
+            if (mode == "1024x768")
+            {
+                GlobalFontSize = 11.0;
+                UpdateUI(() =>
+                {
+                    var mainWindow = Application.Current.MainWindow;
+                    if (mainWindow != null)
+                    {
+                        mainWindow.Width = 1024;
+                        mainWindow.Height = 768;
+                    }
+                });
+            }
+            else
+            {
+                GlobalFontSize = 13.0;
+                UpdateUI(() =>
+                {
+                    var mainWindow = Application.Current.MainWindow;
+                    if (mainWindow != null)
+                    {
+                        mainWindow.Width = 1400;
+                        mainWindow.Height = 850;
+                    }
+                });
+            }
+        }
+
         protected virtual void OnPropertyChanged([CallerMemberName] string? propertyName = null)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
@@ -2133,11 +2907,43 @@ namespace PlcCommunication.App.ViewModels
             _forwardService.Stop();
             _forwardService.Dispose();
 
+            // 停止 WebSocket 转发服务
+            try
+            {
+                _wsForwardService.Stop();
+                _wsForwardService.Dispose();
+            }
+            catch { }
+
             // 停止 MQTT 服务
             try
             {
                 _mqttForwardService.StopAsync().GetAwaiter().GetResult();
                 _mqttForwardService.Dispose();
+            }
+            catch { }
+
+            // 停止 MQTT Broker 服务
+            try
+            {
+                _mqttBrokerService.StopAsync().GetAwaiter().GetResult();
+                _mqttBrokerService.Dispose();
+            }
+            catch { }
+
+            // 停止 InfluxDB 服务
+            try
+            {
+                _influxDbService.StopAsync().GetAwaiter().GetResult();
+                _influxDbService.Dispose();
+            }
+            catch { }
+
+            // 停止 RBAC API 服务
+            try
+            {
+                _rbacApiService.Stop();
+                _rbacApiService.Dispose();
             }
             catch { }
 
@@ -2154,6 +2960,9 @@ namespace PlcCommunication.App.ViewModels
             _cancellationTokenSources.Clear();
             _plcClients.Clear();
             _plcThreads.Clear();
+
+            // 停止操作员消息转发
+            StopOperatorMsgForward();
 
             // 停止 WinCC 客户端连接
             foreach (var client in _winccClients.Values)
